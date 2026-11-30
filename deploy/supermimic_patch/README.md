@@ -16,7 +16,18 @@
 | `robots/g1_29dof/config/velocity_cmd.yaml` | `deploy/robots/g1_29dof/config/` | 速度指令文件（10 Hz 轮询） |
 | `tools/supermimic_offline.cpp` | `deploy/tools/` | 无硬件对拍（CSV 快照 → 动作/目标） |
 
-另外要**改一处已存在的文件**：`deploy/robots/g1_29dof/CMakeLists.txt` 增加
+另外要**改两处已存在的文件**：
+
+1. `deploy/robots/g1_29dof/main.cpp` 增加一行 include
+
+```cpp
+#include "State_SuperMimic.h"
+```
+
+`REGISTER_FSM(State_SuperMimic)` 写在头文件里（和其它状态一致），必须至少有一个 TU
+包含它，否则 `getFsmMap()` 里没有这个状态，运行时报找不到 `SuperMimic`。
+
+2. `deploy/robots/g1_29dof/CMakeLists.txt` 增加
 
 ```cmake
   add_executable(supermimic_offline ../../tools/supermimic_offline.cpp)
@@ -48,3 +59,13 @@
   `bash tools/build_g1_deploy.sh` 才能确认编译期无错。
 - 速度指令目前来自 `velocity_cmd.yaml`；接摇杆需要在 `read_command()` 里换成
   `lowstate->joystick` 的模拟量（`unitree_joystick.hpp` 的数值接口待确认）。
+
+## 真机首测（2026-11-30）修掉的三个问题
+
+这三个都是跑起来才暴露的，已合并进 `czy_mimic`（commit `8f631b3`，作者现场修）：
+
+| 现象 | 根因 | 修法 |
+|---|---|---|
+| 启动报找不到状态 `SuperMimic` | `REGISTER_FSM` 在头文件里，但没有 TU 包含这个头 | `main.cpp` 加 `#include "State_SuperMimic.h"` |
+| 进态立刻退出，日志 `Policy output timeout` | `last_result_` 默认值是 epoch，`run()` 第一帧就判定超过 100 ms | `enter()` 里 `last_result_ = now`（等工作线程出第一帧后再启动看门狗） |
+| 加载找不到部署包 / 校验失败 | `policy_dir` 仍是旧目录名 `velocity_v1`；`manifest` 里记的是 Windows CRLF 字节的哈希，Linux 检出后是 LF | `policy_dir` 改 `config/policy/supermimic/v1`；`deploy.yaml` 哈希改成**换行无关**（导出器和预检脚本都已改） |

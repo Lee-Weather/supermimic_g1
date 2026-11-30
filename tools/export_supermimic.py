@@ -48,12 +48,22 @@ BEYONDMIMIC_YAML = (
 )
 
 
+def sha256_bytes(data: bytes) -> str:
+  return hashlib.sha256(data).hexdigest()
+
+
 def sha256(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as fh:
-        for chunk in iter(lambda: fh.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
+  """Byte hash; use for binary artefacts (ONNX)."""
+  return sha256_bytes(path.read_bytes())
+
+
+def sha256_text(path: Path) -> str:
+  """Line-ending independent hash for text artefacts (deploy.yaml).
+
+  A CRLF checkout and an LF checkout of the same content must agree, otherwise the manifest
+  says "corrupted" for a file git merely re-normalised.
+  """
+  return sha256_bytes(path.read_bytes().replace(b"\r\n", b"\n"))
 
 
 def build_mlp_nodes(graph, weights, prefix, x_name, out_dim, in_dim):
@@ -310,7 +320,7 @@ def main() -> int:
         "joint_order": "policy == MJCF == G1 SDK motor order (identity sdk_indices)",
         "action_scale": ACTION_SCALE,
         "normalizer_epsilon": NORMALIZER_EPS,
-        "deploy_yaml_sha256": sha256(params_dir / "deploy.yaml"),
+        "deploy_yaml_sha256": sha256_text(params_dir / "deploy.yaml"),
     }
     (params_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     print(f"\nwrote {out_dir}/{{params/deploy.yaml,params/manifest.json,exported/policy.onnx}}")

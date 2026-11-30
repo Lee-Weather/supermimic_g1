@@ -140,6 +140,7 @@ void State_SuperMimic::enter() {
     command_ = {0.0f, 0.0f, 0.0f};
     last_command_read_ = std::chrono::steady_clock::now();
     targets_ = current.q;  // hold the entry pose for the first tick
+    last_result_ = std::chrono::steady_clock::now();  // arm the watchdog only after the first tick
     apply_gains();
     running_ = true;
     worker_ = std::thread(&State_SuperMimic::policy_loop, this);

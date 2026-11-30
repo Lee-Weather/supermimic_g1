@@ -125,6 +125,27 @@ bash tools/build_g1_deploy.sh                     # SDK 在 /usr/local
 UNITREE_SDK_PREFIX=/opt/unitree_robotics bash tools/build_g1_deploy.sh
 ```
 
+## 2.6 真机首测（2026-11-30，`czy_mimic` @ `8f631b3`）
+
+已上真机跑通链路，现场修掉 3 个只在运行时暴露的问题：
+
+1. **状态没注册**：`REGISTER_FSM` 写在 `State_SuperMimic.h` 里，但没有任何 TU 包含该头文件
+   → `getFsmMap()` 查不到 `SuperMimic`。修法：`main.cpp` 加 `#include "State_SuperMimic.h"`
+   （和其它状态一致；宏用的是 C++17 `inline` 变量，重复包含不会重复注册）。
+2. **进态立刻超时退出**：`last_result_` 默认值是 epoch，`run()` 第一帧就认为超过 100 ms 看门狗
+   → 直接 `stop("Policy output timeout")`。修法：`enter()` 里把 `last_result_` 置为当前时间，
+   等工作线程产出第一帧再开表。
+3. **部署包加载失败两处**：
+   - `supermimic_velocity.yaml` 的 `policy_dir` 仍是旧目录 `velocity_v1`（生成器里的常量没跟着
+     改，导致重新生成时回退）；
+   - `manifest.json` 的 `deploy_yaml_sha256` 记的是 Windows CRLF 字节，Linux 检出后文件变 LF，
+     哈希对不上——**同一份内容被判成损坏**。
+
+   修法：`policy_dir` 改 `v1`；`deploy.yaml` 的哈希改为**换行无关**（`sha256(CRLF→LF)`），
+   导出器写这个值，预检脚本同时接受归一化与原始哈希（旧包仍可校验）。
+
+以上三条已同步到 `deploy/supermimic_patch/` 镜像与本仓库文档。
+
 ## 3. 还缺什么（真机之前必须补）
 
 1. **对拍**：`supermimic_offline` 已能构建，缺一份快照 CSV 与 Python 端对拍（格式见 `tools/supermimic_offline.cpp` 头注释，68 列）。

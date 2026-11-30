@@ -28,6 +28,15 @@ def sha256(path: Path) -> str:
   return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def sha256_text(path: Path) -> str:
+  """Line-ending independent hash (CRLF checkout vs LF checkout must agree)."""
+  return hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+
+
+def text_matches(path: Path, expected: str) -> bool:
+  return expected in (sha256_text(path), sha256(path))
+
+
 NUM = r"([-0-9.eE+]+)"
 KEY_INDENT = r"\n(\s*){}:"
 
@@ -130,8 +139,9 @@ def main() -> int:
   checks: list[tuple[str, bool, str]] = []
   checks.append(("policy sha256", sha256(onnx_path) ==
                  manifest["tasks"][0]["policy_sha256"], manifest["tasks"][0]["policy_sha256"][:12]))
-  checks.append(("deploy.yaml sha256", sha256(deploy_path) == manifest["deploy_yaml_sha256"],
-                 manifest["deploy_yaml_sha256"][:12]))
+  checks.append(("deploy.yaml sha256", text_matches(deploy_path,
+                                                  manifest["deploy_yaml_sha256"]),
+                 manifest["deploy_yaml_sha256"][:12] + " (line-ending independent)"))
   checks.append(("format tag", f"format: {EXPECTED_FORMAT}" in text, EXPECTED_FORMAT))
   checks.append(("obs dim 71", "velocity: 71" in text, "velocity: 71"))
   checks.append(("goal dim 3", "velocity: 3" in text, "velocity: 3"))

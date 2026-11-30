@@ -18,7 +18,8 @@
 | ONNX 接口 | 单输入 `obs[1,71]` = `[vx,vy,wz]` + 68 维 `rep_state` → 单输出 `actions[1,29]` |
 | 部署量程 | `vx[-0.3, 1.0]`、`vy[±0.2]`、`wz[±2.0]` |
 | 动作映射 | `q_des = default_joint_pos + 0.5 * action` |
-| 编译状态 | 已在 x86_64 Ubuntu 20.04 / GCC 13 上编译+链接通过（含 `g1_ctrl`） |
+| 编译状态 | 已在 x86_64 Ubuntu 20.04 / GCC 13 上编译+链接通过（含 `g1_ctrl`），并已上真机跑通 |
+| 现场修复 | `main.cpp` 补 `#include "State_SuperMimic.h"`、`enter()` 里初始化看门狗时间戳、`policy_dir` 与 manifest 哈希（换行无关）——见 `8f631b3` |
 
 ---
 
