@@ -81,6 +81,29 @@ AXIS_PROFILES = {
         (2.0, (0.0, 0.0, 0.0), "(stand)"),
     ],
 }
+# 同一件事，但"收杆"更慢（1.0 rad/s 用 4 s 收回），用于验证是不是收太快导致失稳
+AXIS_PROFILES["z1slow"] = [
+    (2.0, (0.0, 0.0, 0.0), "(stand)"),
+    (2.5, (0.0, 0.0, 1.0), "wz 0 -> +1.00"),
+    (5.0, (0.0, 0.0, 1.0), "wz +1.00 hold"),
+    (4.0, (0.0, 0.0, 0.0), "wz -> 0 (slow, 4 s)"),
+    (2.0, (0.0, 0.0, 0.0), "(settle)"),
+    (2.5, (0.0, 0.0, -1.0), "wz 0 -> -1.00"),
+    (5.0, (0.0, 0.0, -1.0), "wz -1.00 hold"),
+    (4.0, (0.0, 0.0, 0.0), "wz -> 0 (slow, 4 s)"),
+    (2.0, (0.0, 0.0, 0.0), "(stand)"),
+]
+AXIS_PROFILES["z1"] = [
+    (2.0, (0.0, 0.0, 0.0), "(stand)"),
+    (2.0, (0.0, 0.0, 1.0), "wz 0 -> +1.00"),
+    (5.0, (0.0, 0.0, 1.0), "wz +1.00 hold"),
+    (2.0, (0.0, 0.0, 0.0), "wz -> 0"),
+    (2.0, (0.0, 0.0, 0.0), "(settle)"),
+    (2.0, (0.0, 0.0, -1.0), "wz 0 -> -1.00"),
+    (5.0, (0.0, 0.0, -1.0), "wz -1.00 hold"),
+    (2.0, (0.0, 0.0, 0.0), "wz -> 0"),
+    (2.0, (0.0, 0.0, 0.0), "(stand)"),
+]
 AXIS_PROFILES["axes"] = (AXIS_PROFILES["x06"][:5]
                          + [(1.0, (0.0, 0.0, 0.0), "(stopped)")]
                          + AXIS_PROFILES["y"][1:]
@@ -136,7 +159,7 @@ def main() -> int:
   ap.add_argument("--height", type=int, default=480)
   ap.add_argument("--top-speed", type=float, default=0.2,
                   help="peak vx of the gentle profile (the local scene under-tracks, so keep it small)")
-  ap.add_argument("--profile", choices=("gentle", "full", "fast", "axes", "x06", "y", "z"),
+  ap.add_argument("--profile", choices=("gentle", "full", "fast", "axes", "x06", "y", "z", "z1", "z1slow"),
                   default="gentle",
                   help="gentle: 0 -> 0.2 -> 0;  full: 0 -> 0.2 -> 0.4 -> 0 (local scene is "
                        "contact-limited, 0.4 m/s is where it starts to stumble)")
