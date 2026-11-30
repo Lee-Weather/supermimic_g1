@@ -40,9 +40,13 @@ HEADER = """\
 # inside the training distribution keeps the first frames in-distribution.
 #
 # Velocity goal is body-frame [vx, vy, wz], clamped inside the package to
-# vx[-0.10, 1.00], vy[-0.10, 0.10], wz[-1.50, 1.50]. Measured in sim: 1.1 m/s tracks
-# within 2 %, backward commands diverge (0.3 -> 0.83 m/s), sideways is weak and
-# asymmetric. Keep the gantry attached: damping on abort does not hold the robot up.
+# vx[-0.30, 1.00], vy[-0.20, 0.20], wz[-2.00, 2.00] (deploy range chosen 2026-11-30).
+# Limit-test measurements (TASK_20261130_047, docs/supermimic_velocity_limits.md):
+#   forward 1.1 -> 1.146 m/s (tracks),  wz +-2.0 -> turns in place, no drift
+#   reverse -0.3 -> 0.59 m/s WITH sideways drift (divergent, not a slow walk)
+#   lateral +0.2 -> +0.39 m/s,  -0.2 -> -0.28 m/s (overshoot, asymmetric)
+# So the reverse half of the vx range is inside the trained envelope but still unsafe:
+# use it only with the gantry on and a hand on [L2 + B]. Damping does not hold the robot.
 """
 
 

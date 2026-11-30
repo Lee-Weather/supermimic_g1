@@ -212,6 +212,10 @@ def main() -> int:
     ap.add_argument("--repo", default=".")
     ap.add_argument("--model-dir", default="models/g1_walk_velocity_30k_20261126")
     ap.add_argument("--tasks", nargs="+", default=["velocity"], choices=["velocity", "motion"])
+    ap.add_argument("--clip-vx", type=float, nargs=2, default=(-0.3, 1.0),
+                    help="deploy vx clip (must stay inside the trained range)")
+    ap.add_argument("--clip-vy", type=float, nargs=2, default=(-0.2, 0.2))
+    ap.add_argument("--clip-wz", type=float, nargs=2, default=(-2.0, 2.0))
     ap.add_argument("--trained-vel-range", choices=("conservative", "wide"),
                     default="conservative",
                     help="command bucket the checkpoint was trained with")
@@ -283,7 +287,11 @@ def main() -> int:
             "max_tilt_rad": 0.85,
             "max_anchor_error_m": 0.35,
             "max_target_speed_rad_s": 8.0,
-            "velocity_command_clip": {"vx": [-0.1, 1.0], "vy": [-0.1, 0.1], "wz": [-1.5, 1.5]},
+            "velocity_command_clip": {
+                "vx": [args.clip_vx[0], args.clip_vx[1]],
+                "vy": [args.clip_vy[0], args.clip_vy[1]],
+                "wz": [args.clip_wz[0], args.clip_wz[1]],
+            },
         },
         "kinematics": beyond["kinematics"],
         "normalizer": {"embedded": True, "epsilon": NORMALIZER_EPS},

@@ -90,7 +90,7 @@
 1. **编译**：`cd G1_deploy && bash tools/build_g1_deploy.sh`（或按 README 手工 cmake），
    然后把 `supermimic_offline` 跑一遍，用同一段快照 CSV 与 Python 对拍。
 2. ~~摇杆接入~~ **已接**：`vx=+ly, vy=-lx, wz=-rx`，与 `velocity_commands` 观测逐字一致。
-3. **里程计漂移**：速度模式下 `v_b` 全靠 `LegOdometry`，训练时用的是**真值速度**；
+3. **里程计漂移**（速度指令现已按 2026-11-30 定的量程 vx[-0.3,1.0] / vy[±0.2] / wz[±2.0] 打包，后退与侧移虽在训练范围内但闭环不稳，见 `docs/supermimic_velocity_limits.md`）。**里程计漂移**：速度模式下 `v_b` 全靠 `LegOdometry`，训练时用的是**真值速度**；
    这是 sim2real 最大的未验证项，先低速、短时、吊带。
 4. **进态姿态**：`enter()` 只检查倾角，没有检查「当前关节是否接近训练分布」；
    建议先 `FixStand` 站稳再切，否则第一帧观测就是分布外。
