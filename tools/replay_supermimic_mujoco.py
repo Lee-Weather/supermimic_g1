@@ -197,6 +197,10 @@ def main() -> int:
     ap.add_argument("--height", type=int, default=480)
     ap.add_argument("--out", default="replay_out/supermimic_deploy_mujoco.mp4")
     ap.add_argument("--no-overlay", action="store_true")
+    ap.add_argument("--force-action-scale", type=float, default=None,
+                    help="override with a flat action scale (reproduces the robot bug)")
+    ap.add_argument("--spawn", choices=["dataset", "entry"], default="dataset",
+                    help="entry: start at the FixStand entry pose from deploy.yaml")
     args = ap.parse_args()
 
     repo = Path(args.repo).resolve()
@@ -222,6 +226,10 @@ def main() -> int:
     else:
         action_scale = np.asarray(raw_scale, dtype=float)
         print(f"[replay] action_scale per joint: {sorted({round(float(v), 4) for v in action_scale})}")
+    if args.force_action_scale is not None:
+        action_scale = np.full(len(default_q), float(args.force_action_scale), dtype=float)
+        print(f"[replay] FORCED flat action_scale = {args.force_action_scale} "
+              f"(bug reproduction; wrist pitch/yaw are 6.7x too large)")
     clip = cfg["safety"]["velocity_command_clip"]
     step_dt = float(cfg["step_dt"])
 
@@ -238,7 +246,11 @@ def main() -> int:
         if d["joint_pos"].shape[0] > 100 and np.abs(d["root_lin_vel_w"]).mean() < 0.05:
             stand = d
             break
-    q0 = stand["joint_pos"][0] if stand is not None else default_q
+    if args.spawn == "entry":
+        q0 = np.asarray(cfg["entry_pose"], dtype=float)
+        print("[replay] spawn = FixStand entry_pose (training-data mean pose)")
+    else:
+        q0 = stand["joint_pos"][0] if stand is not None else default_q
     z0 = place_on_floor(model, data, q0, float(stand["root_pos_w"][0, 2]) if stand is not None else 0.75)
     print(f"[replay] spawn z={z0:.3f} (soles on floor)")
 
@@ -248,6 +260,12 @@ def main() -> int:
     for i in range(model.ncam):
         if mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_CAMERA, i) == "tracking":
             camera = i
+
+    wrist_idx = [19, 20, 21, 26, 27, 28]   # L/R wrist roll, pitch, yaw
+    wrist_peak = 0.0
+    wrist_sat = 0
+    wrist_err = 0.0
+    wrist_trace: list[list[float]] = []
 
     frames: list[np.ndarray] = []
     rows: list[dict] = []
@@ -275,7 +293,16 @@ def main() -> int:
             obs = np.concatenate([np.asarray(cmd, dtype=np.float32), rep])[None, :]
             action = session.run(["actions"], {"obs": obs})[0][0]
 
-            data.ctrl[:] = np.clip(default_q + action_scale * action, lower + 0.01, upper - 0.01)
+            q_target = default_q + action_scale * action   # NOTE: do not shadow the phase target
+            data.ctrl[:] = np.clip(q_target, lower + 0.01, upper - 0.01)
+            # wrist diagnostics: saturation of the target and the gap between command and state
+            sat = int(np.sum((q_target <= lower) | (q_target >= upper)))
+            wrist_sat += sat
+            wrist_peak = max(wrist_peak, float(
+                np.abs(q_target[wrist_idx] - default_q[wrist_idx]).max()))
+            wrist_err = max(wrist_err, float(
+                np.abs(q_target[wrist_idx] - data.qpos[7 + np.array(wrist_idx)]).max()))
+            wrist_trace.append([float(v) for v in data.qpos[7 + np.array(wrist_idx)]])
             for _ in range(substeps):
                 mujoco.mj_step(model, data)
 
@@ -322,6 +349,16 @@ def main() -> int:
         "\n".join([",".join(rows[0])] + [",".join(map(str, r.values())) for r in rows]) + "\n",
         encoding="utf-8",
     )
+    print(f"[replay] wrist: max|target-default| = {wrist_peak:.2f} rad, "
+          f"target-at-limit steps = {wrist_sat}, max|target-actual| = {wrist_err:.2f} rad",
+          flush=True)
+    if wrist_trace:
+        arr = np.asarray(wrist_trace)
+        spread = (arr.max(axis=0) - arr.min(axis=0))
+        print("[replay] wrist travel range (L/R roll,pitch,yaw rad): "
+              + " ".join(f"{v:.2f}" for v in spread), flush=True)
+        np.savetxt(out.with_name(out.stem + "_wrist.csv"), arr, delimiter=",",
+                   header="Lroll,Lpitch,Lyaw,Rroll,Rpitch,Ryaw", comments="")
     print(f"[replay] wrote {out} ({len(frames)} frames = {len(frames) * step_dt:.1f} s)")
     return 0
 
