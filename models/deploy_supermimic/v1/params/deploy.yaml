@@ -294,6 +294,23 @@ joint_upper:
 - 1.97222
 - 1.61443
 - 1.61443
+training_ranges:
+  bucket: conservative
+  vx:
+  - -0.3
+  - 1.1
+  vy:
+  - -0.2
+  - 0.2
+  wz:
+  - -2.0
+  - 2.0
+  command_noise:
+  - 0.25
+  - 0.1
+  - 0.4
+  window_frames: 25
+  note: deploy does NOT add command noise; ranges are the outer envelope
 entry_pose:
 - -0.092181
 - 0.008891

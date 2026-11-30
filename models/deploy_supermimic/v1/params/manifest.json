@@ -15,5 +15,5 @@
   "joint_order": "policy == MJCF == G1 SDK motor order (identity sdk_indices)",
   "action_scale": 0.5,
   "normalizer_epsilon": 0.01,
-  "deploy_yaml_sha256": "401e1f87a2b391ef5c01d1e8798aacfc0f6c3bdc0e29892c21632de4cfabd867"
+  "deploy_yaml_sha256": "48c8d515c9adac5c90710094450639827a033c08b877301bec7f8e62a90dfa87"
 }

@@ -167,6 +167,32 @@ python3 tools/gen_fsm_config.py --repo ~/sm     # 或在有仓库的机器上跑
 （和 `isaaclab/envs/mdp/observations/observations.h` 的 `velocity_commands` 逐字一致，
 包括符号；随后由部署包 clip 成 `vx[-0.1,1.0]`、`vy[-0.1,0.1]`、`wz[-1.5,1.5]`。）
 
+### 摇杆量程 vs 训练范围（不相同，是故意的子集）
+
+`models/g1_walk_velocity_30k_20261126` 是用 **conservative 桶**训的
+（trained task `TASK_20261126_508`）：
+
+| 轴 | 训练范围 | 部署 clip | 关系 |
+|---|---|---|---|
+| `vx` | `[-0.3, 1.1]` | `[-0.1, 1.0]` | 子集：后退砍掉，前进留 1.0 |
+| `vy` | `[-0.2, 0.2]` | `[-0.1, 0.1]` | 子集：实测 0.2 只出 0.15/0.10，砍一半 |
+| `wz` | `[-2.0, 2.0]` | `[-1.5, 1.5]` | 子集：原转角量程留 75% |
+
+训练时还加了每步均匀噪声 `(0.25, 0.1, 0.4)`（**部署不加**，那只是训练鲁棒性用），
+命令本身是 25 帧中心均值。
+
+为什么后退要砍到 −0.1：仿真里 `vx=-0.3` 会**反向发散**（实际 0.83 m/s 向前），
+不是慢退。`vy` 同理，实测严重不对称。这些放在训练范围里是因为训练数据里有这些标签，
+不代表闭环能稳。
+
+`params/deploy.yaml` 里同时记了 `training_ranges` 和 `safety.velocity_command_clip`，
+`supermimic::Package::validate()` 会**拒绝** clip 超出训练范围的包——所以放宽也得
+先确认不超过上表右列对应的训练上界。
+
+想放宽（比如 `wz` 到 ±2.0，实测原地转是好的）：直接改
+`config/policy/supermimic/v1/params/deploy.yaml` 的
+`safety.velocity_command_clip`，**不用重新导出、不用重编译**，重启 `g1_ctrl` 生效。
+
 **推杆顺序**：先只推 `ly` 一点点（约 20%，≈0.2 m/s），站稳了再加；每档 10–15 s。
 
 **摇杆回中时**，才读 `config/velocity_cmd.yaml`（台架测试/没有手柄时用）：

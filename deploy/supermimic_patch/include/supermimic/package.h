@@ -41,6 +41,7 @@ struct Package {
   SafetyLimits limits;
   Joints entry_pose{};        // where FixStand should leave the robot
   float max_start_error = 0.6f;  // rad, per-joint deviation accepted at takeover
+  VelocityClip trained;       // envelope the policy was trained on (documentation + check)
   int goal_dim = VELOCITY_GOAL_DIM;
   std::filesystem::path policy;
 };
@@ -108,6 +109,21 @@ inline Package load_package(const std::filesystem::path& deploy_yaml) {
   pkg.clip.wz_lo = safety["velocity_command_clip"]["wz"][0].as<float>();
   pkg.clip.wz_hi = safety["velocity_command_clip"]["wz"][1].as<float>();
   pkg.clip.validate();
+  // Safety invariant: never ask for a command outside what the encoder was trained on.
+  const auto trained = yaml["training_ranges"];
+  pkg.trained.vx_lo = trained["vx"][0].as<float>();
+  pkg.trained.vx_hi = trained["vx"][1].as<float>();
+  pkg.trained.vy_lo = trained["vy"][0].as<float>();
+  pkg.trained.vy_hi = trained["vy"][1].as<float>();
+  pkg.trained.wz_lo = trained["wz"][0].as<float>();
+  pkg.trained.wz_hi = trained["wz"][1].as<float>();
+  pkg.trained.validate();
+  if (pkg.clip.vx_lo < pkg.trained.vx_lo || pkg.clip.vx_hi > pkg.trained.vx_hi ||
+      pkg.clip.vy_lo < pkg.trained.vy_lo || pkg.clip.vy_hi > pkg.trained.vy_hi ||
+      pkg.clip.wz_lo < pkg.trained.wz_lo || pkg.clip.wz_hi > pkg.trained.wz_hi) {
+    throw std::runtime_error(
+        "Deploy velocity clip exceeds the trained command range in deploy.yaml");
+  }
   pkg.entry_pose = read_array<J>(yaml["entry_pose"]);
   pkg.max_start_error = safety["max_start_error"].as<float>();
   pkg.limits.max_tilt_rad = safety["max_tilt_rad"].as<float>();

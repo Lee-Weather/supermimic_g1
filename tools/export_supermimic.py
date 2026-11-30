@@ -212,6 +212,9 @@ def main() -> int:
     ap.add_argument("--repo", default=".")
     ap.add_argument("--model-dir", default="models/g1_walk_velocity_30k_20261126")
     ap.add_argument("--tasks", nargs="+", default=["velocity"], choices=["velocity", "motion"])
+    ap.add_argument("--trained-vel-range", choices=("conservative", "wide"),
+                    default="conservative",
+                    help="command bucket the checkpoint was trained with")
     ap.add_argument(
         "--output",
         default="deploy/G1_deploy/deploy/robots/g1_29dof/config/policy/supermimic/v1",
@@ -262,6 +265,18 @@ def main() -> int:
         "velocity_limit": [table[j]["velocity"] for j in g1.JOINT_ORDER],
         "joint_lower": lower,
         "joint_upper": upper,
+        # What the velocity encoder was actually trained on. The deploy clip below must
+        # be a subset (enforced by supermimic::Package::validate).
+        "training_ranges": {
+            "bucket": "conservative" if args.trained_vel_range == "conservative" else "wide",
+            "vx": [-0.3, 1.1] if args.trained_vel_range == "conservative" else [-1.5, 1.5],
+            "vy": [-0.2, 0.2] if args.trained_vel_range == "conservative" else [-0.5, 0.5],
+            "wz": [-2.0, 2.0] if args.trained_vel_range == "conservative" else [-3.14, 3.14],
+            "command_noise": [0.25, 0.1, 0.4] if args.trained_vel_range == "conservative"
+                             else [0.5, 0.5, 0.785],
+            "window_frames": 25,
+            "note": "deploy does NOT add command noise; ranges are the outer envelope",
+        },
         "entry_pose": entry_pose,
         "safety": {
             "max_start_error": 0.6,
