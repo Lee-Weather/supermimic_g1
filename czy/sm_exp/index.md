@@ -1,0 +1,38 @@
+# SuperMimic 实验索引（F1）
+
+本文件只维护索引、账号/提交对照与共享说明；正文在 `exp_sm_f1.md`。
+F1 接入的工程事实（关节序、常量、数据契约、四个 gate）见 `../../docs/f1_onboarding.md`。
+G1 时代的历史见 `../../archive/g1_supermimic_archive.md`，不在此重写。
+
+## 索引
+
+| 编号 | 日期 | 目标 | 运行状态 | 技能结论 | flux taskId | 账号 | 训练提交 |
+|---|---|---|---|---|---|---|---|
+| [exp_sm_f1_1](exp_sm_f1.md#exp_sm_f1_1) | 2026-11-30 | F1-29 首次接入：资产/数据/常量就位，跑通 preflight 与 20 iter 冒烟 | 冒烟中 | 待验收 | `TASK_20261130_239`（前一次 `TASK_20261130_217` 失败） | limxeea21ezy989z@maxxspace.com | `f1@d5a0d42` |
+
+## 账号与项目
+
+| 项 | 值 |
+|---|---|
+| 平台 | Flux / Gradmotion（`https://internal.limxdynamics.com/dev-api`） |
+| 账号 | `limxeea21ezy989z@maxxspace.com` |
+| 项目 | `PRO_20261127_003`（“G1 ASE HLC”） |
+| 算力 | `ESKU000001` = 1×4090D 24G / 5.76 单位/h，`gpuNum=1` |
+| 镜像 | `BJX00000093` / `V000136`（Ubuntu 24.04 系，裸机；bootstrap 自建 Python 3.13 venv） |
+| 代码 | `https://github.com/Lee-Weather/supermimic_g1.git`，分支 `f1`；`main` 保持 G1 原样 |
+
+## 提交对照
+
+| SHA | 内容 | 体量 |
+|---|---|---|
+| `b2dc38a` | F1 接入首提交：资产、task 配置、cloud 入口、tools、docs、147 条数据集 | 235 文件 / 65.03 MB 原始 / ≈40 MB 传输 |
+| `d5a0d42` | preflight 修正：list/tuple 比较、goal 维度由猜测 700 改为实测 670（降级为 WARN） | 1 文件 |
+
+## 共享说明
+
+- **提交跟着任务走**：每个训练任务必须在 §4/索引里写清它实际用的 SHA；回放用另一个提交时另记。
+- **失败的任务不能重跑**（平台返回“任务状态不可运行”），必须新建任务换 `taskName`。
+- **每个新 pod 都重跑 bootstrap**（约 30–40 min），其中 preflight 与 20 iter 冒烟会自动执行；
+  F1 的冒烟对象由 `SMOKE_TASK` 决定，`cloud/launch.py` 会按 `--task-id` 设置。
+- 驱动 12.2 的镜像会让 mujoco-warp 打印 `CUDA Graphs disabled`，记 `it/s` 时注明。
+- 记录里只写账号邮箱；不写 API key / token / 签名下载地址。
