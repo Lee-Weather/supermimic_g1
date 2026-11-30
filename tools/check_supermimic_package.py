@@ -146,7 +146,20 @@ def main() -> int:
   checks.append(("obs dim 71", "velocity: 71" in text, "velocity: 71"))
   checks.append(("goal dim 3", "velocity: 3" in text, "velocity: 3"))
   checks.append(("rep dim 68", "rep_state_dim: 68" in text, "rep_state_dim: 68"))
-  checks.append(("action scale 0.5", "action_scale: 0.5" in text, "action_scale: 0.5"))
+  mode = re.search(r"action_scale_mode:\s*(\S+)", text)
+  checks.append(("action_scale_mode per_joint",
+                 bool(mode) and mode.group(1) == "per_joint",
+                 mode.group(1) if mode else "missing"))
+  scale = sequence_after(text, "action_scale")
+  kp = sequence_after(text, "kp")
+  effort = sequence_after(text, "effort_limit")
+  if len(scale) == 29 and len(kp) == 29 and len(effort) == 29:
+    expected = [0.25 * e / k for e, k in zip(effort, kp)]
+    worst = max(abs(a - b) for a, b in zip(scale, expected))
+    checks.append(("action_scale == 0.25*effort/kp", worst < 1e-3, f"max diff {worst:.1e}"))
+  else:
+    checks.append(("action_scale == 0.25*effort/kp", False,
+                   f"scale {len(scale)} / kp {len(kp)} / effort {len(effort)} entries"))
   entry = sequence_after(text, "entry_pose")
   checks.append(("entry_pose (29 joints)", len(entry) == 29 and all(-3.0 < v < 3.0 for v in entry),
                  f"{len(entry)} values"))

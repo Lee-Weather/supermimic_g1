@@ -28,6 +28,15 @@ def sha256(path: Path) -> str:
   return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def sha256_text(path: Path) -> str:
+  """Line-ending independent hash (CRLF checkout vs LF checkout must agree)."""
+  return hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+
+
+def text_matches(path: Path, expected: str) -> bool:
+  return expected in (sha256_text(path), sha256(path))
+
+
 NUM = r"([-0-9.eE+]+)"
 KEY_INDENT = r"\n(\s*){}:"
 
@@ -130,13 +139,27 @@ def main() -> int:
   checks: list[tuple[str, bool, str]] = []
   checks.append(("policy sha256", sha256(onnx_path) ==
                  manifest["tasks"][0]["policy_sha256"], manifest["tasks"][0]["policy_sha256"][:12]))
-  checks.append(("deploy.yaml sha256", sha256(deploy_path) == manifest["deploy_yaml_sha256"],
-                 manifest["deploy_yaml_sha256"][:12]))
+  checks.append(("deploy.yaml sha256", text_matches(deploy_path,
+                                                  manifest["deploy_yaml_sha256"]),
+                 manifest["deploy_yaml_sha256"][:12] + " (line-ending independent)"))
   checks.append(("format tag", f"format: {EXPECTED_FORMAT}" in text, EXPECTED_FORMAT))
   checks.append(("obs dim 71", "velocity: 71" in text, "velocity: 71"))
   checks.append(("goal dim 3", "velocity: 3" in text, "velocity: 3"))
   checks.append(("rep dim 68", "rep_state_dim: 68" in text, "rep_state_dim: 68"))
-  checks.append(("action scale 0.5", "action_scale: 0.5" in text, "action_scale: 0.5"))
+  mode = re.search(r"action_scale_mode:\s*(\S+)", text)
+  checks.append(("action_scale_mode per_joint",
+                 bool(mode) and mode.group(1) == "per_joint",
+                 mode.group(1) if mode else "missing"))
+  scale = sequence_after(text, "action_scale")
+  kp = sequence_after(text, "kp")
+  effort = sequence_after(text, "effort_limit")
+  if len(scale) == 29 and len(kp) == 29 and len(effort) == 29:
+    expected = [0.25 * e / k for e, k in zip(effort, kp)]
+    worst = max(abs(a - b) for a, b in zip(scale, expected))
+    checks.append(("action_scale == 0.25*effort/kp", worst < 1e-3, f"max diff {worst:.1e}"))
+  else:
+    checks.append(("action_scale == 0.25*effort/kp", False,
+                   f"scale {len(scale)} / kp {len(kp)} / effort {len(effort)} entries"))
   entry = sequence_after(text, "entry_pose")
   checks.append(("entry_pose (29 joints)", len(entry) == 29 and all(-3.0 < v < 3.0 for v in entry),
                  f"{len(entry)} values"))

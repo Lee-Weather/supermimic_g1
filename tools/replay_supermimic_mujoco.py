@@ -5,7 +5,8 @@ Deployment-equivalent harness: it rebuilds exactly the observation/action path t
 ``deploy/include/supermimic/core.h`` implements on the robot
 
     obs    = [goal(task), rep_state]        rep_state = [z, g_b, v_b, w_b, qj, vj]
-    ctrl   = default_joint_pos + 0.5 * action      (implicit MuJoCo position servo)
+    ctrl   = default_joint_pos + action_scale[j] * action[j]   (implicit MuJoCo position servo,
+          action_scale is the per-joint vector recorded in the deploy package)
 
 and drives the mjlab G1 MJCF at 50 Hz, so the video shows the policy through the deploy
 contract rather than through the training env.
@@ -212,7 +213,15 @@ def main() -> int:
     default_q = np.array(cfg["default_joint_pos"], dtype=np.float64)
     lower = np.array(cfg["joint_lower"], dtype=np.float64)
     upper = np.array(cfg["joint_upper"], dtype=np.float64)
-    action_scale = float(cfg["action_scale"])
+    # action_scale is per-joint in the package (0.25*effort/kp); older packages were scalar.
+    raw_scale = cfg["action_scale"]
+    if isinstance(raw_scale, (int, float)):
+        action_scale = np.full(len(default_q), float(raw_scale), dtype=float)
+        print(f"[replay] WARNING: package uses a flat action scale {raw_scale} "
+              f"(training used 0.25*effort/kp per joint)")
+    else:
+        action_scale = np.asarray(raw_scale, dtype=float)
+        print(f"[replay] action_scale per joint: {sorted({round(float(v), 4) for v in action_scale})}")
     clip = cfg["safety"]["velocity_command_clip"]
     step_dt = float(cfg["step_dt"])
 

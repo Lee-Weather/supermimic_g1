@@ -11,7 +11,8 @@ Contract produced here (matches what ``deploy/include/supermimic/package.h`` val
     output ``actions`` float32 [1, 29]
 
 with ``rep_state = [z, g_b(3), v_b(3), w_b(3), qj(29), vj(29)]`` and
-``q_des = default_joint_pos + 0.5 * action``.
+``q_des = default_joint_pos + action_scale[j] * action[j]``, where ``action_scale`` is the
+per-joint vector the policy was trained with (``0.25 * effort_limit / kp``).
 """
 
 from __future__ import annotations
@@ -40,7 +41,39 @@ from supermimic_ckpt import (  # noqa: E402
 REP_STATE_DIM = 68
 GOAL_DIMS = {"velocity": 3, "motion": 640}
 ACTION_DIM = 29
-ACTION_SCALE = 0.5
+WORLD_MODEL = "world_model.pt"
+ACTION_SCALE_MODE = "per_joint"
+
+
+def action_scale_from_world_model(model_dir: Path, kp, effort) -> list[float]:
+  """Recover the per-joint action scale the policy was trained with.
+
+  ``world_model.pt`` keeps ``dynamics.action_scale`` / ``dynamics.action_offset`` because the
+  dynamics module is built from the env's action term. The offset doubles as a check that the
+  joint order in this package matches training.
+  """
+  path = model_dir / WORLD_MODEL
+  formula = [0.25 * e / k for e, k in zip(effort, kp)]
+  if not path.exists():
+    print(f"[WARN] {path} missing; falling back to 0.25*effort/kp (verified equivalent)")
+    return formula
+  sd = load_state_dict(str(path))
+  scale = [float(v) for v in sd["dynamics.action_scale"].reshape(-1)]
+  offset = [float(v) for v in sd["dynamics.action_offset"].reshape(-1)]
+  worst_scale = max(abs(a - b) for a, b in zip(scale, formula))
+  if worst_scale > 1e-3:
+    raise SystemExit(
+      f"[FAIL] action_scale in {path} disagrees with 0.25*effort/kp by {worst_scale:.2e}")
+  from g1_robot_constants import default_joint_pos as _dq
+  worst_offset = max(abs(a - b) for a, b in zip(offset, _dq()))
+  if worst_offset > 1e-3:
+    raise SystemExit(
+      f"[FAIL] action_offset in {path} disagrees with default_joint_pos by "
+      f"{worst_offset:.3f} rad -> joint order mismatch")
+  print(f"[ok] action_scale from {WORLD_MODEL}: {len(scale)} joints, "
+        f"{sorted({round(v, 4) for v in scale})}")
+  print(f"[ok] action_offset matches default_joint_pos (max {worst_offset:.1e} rad)")
+  return scale
 LAYER_NORM_EPS = 1e-5  # torch.nn.LayerNorm default
 BEYONDMIMIC_YAML = (
     "deploy/G1_deploy/deploy/robots/g1_29dof/config/policy/beyondmimic/"
@@ -247,6 +280,11 @@ def main() -> int:
 
     table = g1.actuator_table()
     default_q = g1.default_joint_pos()
+    table = g1.actuator_table()          # dict: joint name -> {kp, kd, effort, ...}
+    order = g1.JOINT_ORDER
+    kp_vec = [table[name]["kp"] for name in order]
+    effort_vec = [table[name]["effort"] for name in order]
+    action_scale = action_scale_from_world_model(model_dir, kp_vec, effort_vec)
     lower, upper = g1.joint_limits(repo / g1.G1_XML)
 
     beyond = yaml.safe_load((repo / BEYONDMIMIC_YAML).read_text(encoding="utf-8"))
@@ -259,8 +297,8 @@ def main() -> int:
         "policy": {e["task"]: e["policy"] for e in exported},
         "step_dt": 0.02,
         "action_dim": ACTION_DIM,
-        "action_scale_mode": "fixed",
-        "action_scale": ACTION_SCALE,
+        "action_scale_mode": ACTION_SCALE_MODE,
+        "action_scale": [round(v, 6) for v in action_scale],
         "rep_state_dim": REP_STATE_DIM,
         "rep_state_layout": ["z", "g_b", "v_b", "w_b", "qj", "vj"],
         "observation_dim": {e["task"]: e["obs_dim"] for e in exported},
@@ -318,7 +356,7 @@ def main() -> int:
         "checkpoint_sha256": sha256(model_dir / "actor.pt"),
         "tasks": exported,
         "joint_order": "policy == MJCF == G1 SDK motor order (identity sdk_indices)",
-        "action_scale": ACTION_SCALE,
+        "action_scale": [round(v, 6) for v in action_scale],
         "normalizer_epsilon": NORMALIZER_EPS,
         "deploy_yaml_sha256": sha256_text(params_dir / "deploy.yaml"),
     }

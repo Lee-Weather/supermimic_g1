@@ -49,8 +49,11 @@
 
 - **关节顺序**：policy 顺序 = mjlab `g1.xml` joint 顺序 = G1 SDK 电机顺序 →
   `sdk_indices = [0..28]` 恒等（BeyondMimic 需要置换，我们不需要）。
-- **action**：`q_des = default_joint_pos + 0.5·a`（`tracking_env_cfg.py` 的
-  `scale=0.5, use_default_offset=True`，`default_joint_pos` = `KNEES_BENT_KEYFRAME`）。
+- **action**：`q_des = default_joint_pos + action_scale[j]·a[j]`，其中
+  `action_scale = 0.25·effort_limit/kp`（髋 pitch/yaw、腰 yaw 0.5475；髋 roll、膝 0.3507；
+  踝、腰 roll/pitch、肩/肘/腕 roll 0.4386；**腕 pitch/yaw 0.0745**）。
+  这个值不是猜的：`world_model.pt` 的 `dynamics.action_scale` 就是它，最大偏差 1.2e-8。
+  早期文档把它写成全局 0.5 是错的，真机上直接表现为腕部乱甩（见 2.7）。
 - **`qj` 不减 default**（与 BeyondMimic 相反），已用归一化统计验证：
   `obs_normalizer._mean` 的 68 维重排后 `z≈0.772`、`g_b≈(0,0,-0.927)`、`v_b≈(0.308,0,0)`、
   `qj` 膝 0.342 / 踝 -0.122、`vj≈0` —— 与「直立行走」完全吻合，说明布局
@@ -145,6 +148,35 @@ UNITREE_SDK_PREFIX=/opt/unitree_robotics bash tools/build_g1_deploy.sh
    导出器写这个值，预检脚本同时接受归一化与原始哈希（旧包仍可校验）。
 
 以上三条已同步到 `deploy/supermimic_patch/` 镜像与本仓库文档。
+
+## 2.7 真机严重问题：手腕/小臂乱动 → 动作缩放搞错了（2026-11-30）
+
+**现象**：`L2` 按住 2 s 再按 `→` 进入 `SuperMimicVelocity` 后，**手腕和小臂姿态异常**。
+
+**根因（从 checkpoint 里证出来的，不是猜的）**：部署包把动作缩放写成了**全局 0.5**，
+而训练用的是**每关节** `0.25 * effort_limit / kp`。`world_model.pt` 里存着
+`dynamics.action_scale`，四个唯一值正好是公式值（最大偏差 1.2e-8）：
+
+| 关节组 | 训练用的 scale | 我们原来用的 0.5 | 倍数 |
+|---|---|---|---|
+| 髋 pitch/yaw、腰 yaw | **0.5475** | 0.5 | 0.91× |
+| 髋 roll、膝 | **0.3507** | 0.5 | **1.43×** |
+| 踝、腰 roll/pitch、肩/肘/腕 roll | **0.4386** | 0.5 | 1.14× |
+| **腕 pitch、腕 yaw** | **0.0745** | 0.5 | **6.7×** |
+
+腕 pitch/yaw 被放大 6.7 倍 → 指令直接顶到关节限位（±1.61）反复打，看起来就是"手腕乱甩、
+小臂扭曲/反向"。同时膝和髋 roll 也大了 43%（走路还能凑合，所以腿的问题被掩盖了）。
+
+**同一个 checkpoint 还顺带验证了关节顺序**：`dynamics.action_offset` 与部署包
+`default_joint_pos` 逐关节一致（最大 3e-8 rad），说明 29 维顺序与 `sdk_indices` 恒等是对的。
+
+**修复**：`tools/export_supermimic.py` 现在从 `world_model.pt` 读 per-joint scale，
+与 `0.25*effort/kp` 交叉校验后写进包（`action_scale_mode: per_joint`），
+C++ 侧不需要改（`Core::targets` 早就是 `default + scale[i] * action[i]`）。
+预检脚本新增两条断言：`action_scale_mode == per_joint`、`action_scale == 0.25*effort/kp`。
+
+**连带解释**：本机手搭 MuJoCo 场景之前怎么调都摔，就是因为用了 0.5（膝 1.43×）；
+云端 `--deploy-onnx` 回放是让 env 自己套动作项缩放，所以那些视频是**对的**。
 
 ## 3. 还缺什么（真机之前必须补）
 

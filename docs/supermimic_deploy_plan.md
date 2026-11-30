@@ -7,7 +7,7 @@
 
 - **可复用约 90%**：DDS 通信、FSM（1000 Hz）、ONNX Runtime、`param`/日志、安全退出、离线 MuJoCo 验证框架全部照用。
 - **只需重写 3 处**：① 观测构造（gencoord `rep_state` 68 维）；② 目标构造（motion 640 维窗口 / velocity 3 维）；
-  ③ 动作解算（`q_def + 0.5·a`）。
+  ③ 动作解算（`q_def + scale[j]·a`，`scale = 0.25·effort/kp`）。
 - **两个利好**（从 `models/g1_walk_velocity_30k_20261126/actor.pt` 直接读出）：
   1. `decoder.0.weight = (2048, 100) = 32(latent) + 68(rep_state)` → **`history_length = 1`，不需要历史环形缓冲**；
   2. 我们的 policy 关节顺序 **等于 mjlab XML 顺序、等于 SDK 电机顺序**，`sdk_indices` 为**恒等映射**（BeyondMimic 需要重排）。
@@ -71,7 +71,7 @@ G1 29DoF 的 SDK 电机顺序三者**完全一致**：
 | 参考动作 | `reference.bin`，每帧 `2J+7B`=65 floats（29 q + 29 dq + 7 体 ×7） | 每帧 `2J+3+4`=**65 floats**（29 q + 29 dq + root_pos 3 + root_quat 4），但**不进 obs**，只喂 goal 窗口 |
 | anchor | `torso_link`（body 7） | **root（pelvis）** |
 | goal 前瞻 | 无（逐帧跟随） | **10 帧 × stride 5 = 0.9 s 前瞻** |
-| 动作解算 | `q_def + 0.25·effort/kp · a` | **`q_def + 0.5·a`** |
+| 动作解算 | `q_def + 0.25·effort/kp · a` | **`q_def + 0.25·effort/kp · a`（per-joint，由 `world_model.pt` 的 `action_scale` 证实；早期误判成全局 0.5，真机上腕部乱甩）** |
 | 用 `q - default` 做观测 | 是 | **否**：gencoord 用**原始 qj**（最易写错） |
 | 归一化 | `(obs-mean)/(std+0.01)` 内嵌 | 同，但 **obs 与 goal 两套**，且按任务选 |
 | 状态数 | 1 个（BeyondMimic） | **2 个**（Velocity / Motion），或 1 个类 + `mode` 字段 |
@@ -97,7 +97,7 @@ tools/verify_supermimic.py                # 新增：ONNX 对拍 + C++ obs 对�
 
 - 保留：`joint_names`、`sdk_indices`、`default_joint_pos`、`kp`、`kd`、`effort_limit`、`joint_lower/upper`、
   `kinematics.{torso,left_foot,right_foot}`、`normalizer.epsilon`
-- 新增：`action_scale_mode: fixed`、`action_scale: 0.5`、`obs_dim: 68`、`goal_dim: {motion: 640, velocity: 3}`、
+- 新增：`action_scale_mode: per_joint`、`action_scale: [29 维]`、`obs_dim: 68`、`goal_dim: {motion: 640, velocity: 3}`、
   `goal_frames: {count: 10, stride: 5}`、`leg_odometry: true`、`vx_clip: [-0.1, 1.0]`、`vy_clip: [-0.1, 0.1]`、
   `wz_clip: [-1.5, 1.5]`
 - 删除：`observation_dim: 160`、`anchor_body_name: torso_link`（我们是 root）、`action_scale` 的 effort/kp 公式

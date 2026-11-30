@@ -17,9 +17,10 @@
 | 指令文件 | `deploy/robots/g1_29dof/config/velocity_cmd.yaml`（摇杆回中时才用） |
 | ONNX 接口 | 单输入 `obs[1,71]` = `[vx,vy,wz]` + 68 维 `rep_state` → 单输出 `actions[1,29]` |
 | 部署量程 | `vx[-0.3, 1.0]`、`vy[±0.2]`、`wz[±2.0]` |
-| 动作映射 | `q_des = default_joint_pos + 0.5 * action` |
+| 动作映射 | `q_des = default_joint_pos + action_scale[j] * action[j]`，`action_scale = 0.25*effort/kp`（腕 pitch/yaw 只有 0.0745） |
 | 编译状态 | 已在 x86_64 Ubuntu 20.04 / GCC 13 上编译+链接通过（含 `g1_ctrl`），并已上真机跑通 |
 | 现场修复 | `main.cpp` 补 `#include "State_SuperMimic.h"`、`enter()` 里初始化看门狗时间戳、`policy_dir` 与 manifest 哈希（换行无关）——见 `8f631b3` |
+| 严重修复 | 动作缩放必须是 per-joint `0.25*effort/kp`；原先写成全局 0.5，导致腕 pitch/yaw 放大 6.7×（手腕乱甩） |
 
 ---
 
@@ -90,7 +91,7 @@ python3 tools/check_supermimic_package.py \
 [PASS] package OK for the C++ loader (onnx 23.0 MB, parity 3.5e-06)
 ```
 
-它会校验 sha256（防半拷贝）、格式标签、71/3/68 维、`action_scale=0.5`、`entry_pose` 29 个值、
+它会校验 sha256（防半拷贝）、格式标签、71/3/68 维、`action_scale_mode=per_joint` 且 `action_scale == 0.25·effort/kp`、`entry_pose` 29 个值、
 恒等 `sdk_indices`、三条运动学链，以及**部署量程是否仍在训练范围内**。
 任何一条 FAIL 都别往下走——C++ 侧同样会拒绝加载。
 
@@ -192,6 +193,7 @@ printf 'vx: 0.2\nvy: 0.0\nwz: 0.0\n' > config/velocity_cmd.yaml   # 10 Hz 内生
 |---|---|
 | 加载时报 `Deploy velocity clip exceeds the trained command range` | `params/deploy.yaml` 的 clip 被改到训练范围外，改回去或重新导出 |
 | `... is X rad from the entry pose` | 当前姿态不在入口站姿附近，先 `L2+↑` 站稳 2–3 s 再切 |
+| 进态后手腕/小臂乱甩、扭曲 | 部署包 `action_scale` 不是 per-joint（尤其腕 pitch/yaw 应为 0.0745）。跑 `check_supermimic_package.py` 会报 FAIL |
 | 进态瞬间机器人往前扑 | 入口姿态没到位（提前切了），或吊带太松导致脚没踩实 |
 | 走起来越走越偏一侧 | 里程计漂（`v_b` 无外部修正），属已知限制，短时使用 |
 | 一给负 `vx` 就加速后退/侧滑 | 已知发散区间，立即 `L2+B` |
