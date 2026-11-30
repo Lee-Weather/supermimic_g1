@@ -96,7 +96,7 @@ def main() -> int:
   ap.add_argument("--height", type=int, default=480)
   ap.add_argument("--top-speed", type=float, default=0.2,
                   help="peak vx of the gentle profile (the local scene under-tracks, so keep it small)")
-  ap.add_argument("--profile", choices=("gentle", "full"), default="gentle",
+  ap.add_argument("--profile", choices=("gentle", "full", "fast"), default="gentle",
                   help="gentle: 0 -> 0.2 -> 0;  full: 0 -> 0.2 -> 0.4 -> 0 (local scene is "
                        "contact-limited, 0.4 m/s is where it starts to stumble)")
   ap.add_argument("--no-gantry", action="store_true",
@@ -179,6 +179,18 @@ def main() -> int:
     tl.at(17.5, "-", "SuperMimicVelocity", "(stand)")
     tl.at(18.5, "L2+B", "Passive", "(abort -> damping)")
     total_t = 20.5
+  elif args.profile == "fast":
+    # 1 m/s -> full stop -> start again (the deploy clip allows up to 1.0 m/s)
+    tl.at(9.80, "stick", "SuperMimicVelocity", "vx 0 -> 1.00")
+    tl.at(12.30, "stick", "SuperMimicVelocity", "vx 1.00 hold")
+    tl.at(17.30, "stick", "SuperMimicVelocity", "vx 1.00 -> 0")
+    tl.at(19.80, "stick", "SuperMimicVelocity", "(stopped)")
+    tl.at(22.80, "stick", "SuperMimicVelocity", "vx 0 -> 1.00 again")
+    tl.at(25.30, "stick", "SuperMimicVelocity", "vx 1.00 hold")
+    tl.at(28.30, "stick", "SuperMimicVelocity", "vx 1.00 -> 0")
+    tl.at(30.30, "-", "SuperMimicVelocity", "(stopped)")
+    tl.at(31.30, "L2+B", "Passive", "(abort -> damping)")
+    total_t = 33.0
   else:
     tl.at(10.0, "stick", "SuperMimicVelocity", "vx 0 -> 0.20")
     tl.at(12.5, "stick", "SuperMimicVelocity", "vx 0.20 -> 0.40")
@@ -188,7 +200,26 @@ def main() -> int:
     total_t = 20.0
 
   def command_at(t: float) -> np.ndarray:
-    if args.profile == "gentle":
+    if args.profile == "fast":
+      if t < 9.80:
+        vx = 0.0
+      elif t < 12.30:
+        vx = 1.00 * (t - 9.80) / 2.5
+      elif t < 17.30:
+        vx = 1.00
+      elif t < 19.80:
+        vx = 1.00 * (1.0 - (t - 17.30) / 2.5)
+      elif t < 22.80:
+        vx = 0.0
+      elif t < 25.30:
+        vx = 1.00 * (t - 22.80) / 2.5
+      elif t < 28.30:
+        vx = 1.00
+      elif t < 30.30:
+        vx = 1.00 * (1.0 - (t - 28.30) / 2.0)
+      else:
+        vx = 0.0
+    elif args.profile == "gentle":
       if t < 9.80:
         vx = 0.0
       elif t < 11.8:

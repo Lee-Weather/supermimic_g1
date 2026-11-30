@@ -197,6 +197,9 @@ def main() -> int:
     ap.add_argument("--height", type=int, default=480)
     ap.add_argument("--out", default="replay_out/supermimic_deploy_mujoco.mp4")
     ap.add_argument("--no-overlay", action="store_true")
+    ap.add_argument("--timestep", type=float, default=0.005)
+    ap.add_argument("--noslip", type=int, default=0)
+    ap.add_argument("--foot-friction", type=float, default=None)
     ap.add_argument("--force-action-scale", type=float, default=None,
                     help="override with a flat action scale (reproduces the robot bug)")
     ap.add_argument("--spawn", choices=["dataset", "entry", "default"], default="dataset",
@@ -234,7 +237,14 @@ def main() -> int:
     clip = cfg["safety"]["velocity_command_clip"]
     step_dt = float(cfg["step_dt"])
 
-    model = build_model(repo / g1.G1_XML, kp, kd, effort)
+    model = build_model(repo / g1.G1_XML, kp, kd, effort, timestep=args.timestep)
+    if args.noslip:
+        model.opt.noslip_iterations = args.noslip
+    if args.foot_friction is not None:
+        for gi in range(model.ngeom):
+            name = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_GEOM, gi) or ""
+            if "foot" in name and "collision" in name:
+                model.geom_friction[gi, 0] = args.foot_friction
     data = mujoco.MjData(model)
     substeps = int(round(step_dt / model.opt.timestep))
     print(f"[replay] nq={model.nq} nv={model.nv} nu={model.nu} "
