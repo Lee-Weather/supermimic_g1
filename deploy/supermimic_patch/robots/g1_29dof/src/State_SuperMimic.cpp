@@ -77,7 +77,8 @@ supermimic::VelocityGoal State_SuperMimic::read_command() {
     std::lock_guard<std::mutex> lock(lowstate->mutex_);
     // ``lowstate->joystick`` is the same UnitreeJoystick the FSM DSL and the walking
     // controller use (see unitree_articulation.h: data.joystick = &lowstate->joystick).
-    const auto& joystick = lowstate->joystick;
+    // Must be non-const: unitree::common::Axis::operator()() is a non-const accessor.
+    auto& joystick = lowstate->joystick;
     goal[0] = static_cast<float>(joystick.ly());
     goal[1] = static_cast<float>(-joystick.lx());
     goal[2] = static_cast<float>(-joystick.rx());
