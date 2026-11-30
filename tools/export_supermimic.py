@@ -257,10 +257,10 @@ def main() -> int:
     ap.add_argument("--tasks", nargs="+", default=["velocity"], choices=["velocity", "motion"])
     ap.add_argument("--entry-pose", choices=("default", "mean"), default="default",
                     help="default: policy zero-action pose; mean: training-data mean")
-    ap.add_argument("--clip-vx", type=float, nargs=2, default=(-0.3, 1.0),
+    ap.add_argument("--clip-vx", type=float, nargs=2, default=(-0.3, 0.8),
                     help="deploy vx clip (must stay inside the trained range)")
     ap.add_argument("--clip-vy", type=float, nargs=2, default=(-0.2, 0.2))
-    ap.add_argument("--clip-wz", type=float, nargs=2, default=(-2.0, 2.0))
+    ap.add_argument("--clip-wz", type=float, nargs=2, default=(-1.2, 1.2))
     ap.add_argument("--trained-vel-range", choices=("conservative", "wide"),
                     default="conservative",
                     help="command bucket the checkpoint was trained with")

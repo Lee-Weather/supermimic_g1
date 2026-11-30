@@ -16,7 +16,7 @@
 | FSM 配置 | `deploy/robots/g1_29dof/config/supermimic_velocity.yaml` |
 | 指令文件 | `deploy/robots/g1_29dof/config/velocity_cmd.yaml`（摇杆回中时才用） |
 | ONNX 接口 | 单输入 `obs[1,71]` = `[vx,vy,wz]` + 68 维 `rep_state` → 单输出 `actions[1,29]` |
-| 部署量程 | `vx[-0.3, 1.0]`、`vy[±0.2]`、`wz[±2.0]` |
+| 部署量程 | **`vx[-0.3, 0.8]`、`vy[±0.2]`、`wz[±1.2]`**（2026-11-30 二次收紧） |
 | 动作映射 | `q_des = default_joint_pos + action_scale[j] * action[j]`，`action_scale = 0.25*effort/kp`（腕 pitch/yaw 只有 0.0745） |
 | 编译状态 | 已在 x86_64 Ubuntu 20.04 / GCC 13 上编译+链接通过（含 `g1_ctrl`），并已上真机跑通 |
 | 现场修复 | `main.cpp` 补 `#include "State_SuperMimic.h"`、`enter()` 里初始化看门狗时间戳、`policy_dir` 与 manifest 哈希（换行无关）——见 `8f631b3` |
@@ -118,7 +118,7 @@ cd ~/G1_deploy/deploy/robots/g1_29dof
 
 ```text
 Connected to robot.
-SuperMimic loaded: obs 71 (goal 3 + rep 68), 29 actions, clip vx[-0.30,1.00] vy[-0.20,0.20] wz[-2.00,2.00], command file .../config/velocity_cmd.yaml
+SuperMimic loaded: obs 71 (goal 3 + rep 68), 29 actions, clip vx[-0.30,0.80] vy[-0.20,0.20] wz[-1.20,1.20], command file .../config/velocity_cmd.yaml
 FSM: Start Passive
 ```
 
@@ -169,9 +169,9 @@ python3 tools/gen_fsm_config.py  --entry-pose default|mean|clip
 
 | 摇杆 | 轴 | 满杆输出 |
 |---|---|---|
-| 左摇杆 上下 `ly` | `vx` 前后 | +1.0 / −0.3 m/s |
+| 左摇杆 上下 `ly` | `vx` 前后 | +0.8 / −0.3 m/s |
 | 左摇杆 左右 `lx` | `vy` 侧移 | ∓0.2 m/s |
-| 右摇杆 左右 `rx` | `wz` 转向 | ∓2.0 rad/s |
+| 右摇杆 左右 `rx` | `wz` 转向 | ∓1.2 rad/s |
 
 `Axis` 自带 1% 死区、3% 平滑，所以轻碰不会抖。摇杆**回中**时（三轴和 < 0.02）才会读
 `config/velocity_cmd.yaml`，台架测试没有手柄时用：
@@ -188,9 +188,9 @@ printf 'vx: 0.2\nvy: 0.0\nwz: 0.0\n' > config/velocity_cmd.yaml   # 10 Hz 内生
 | 2 | `vx = +0.2` | 跟得很好 | 步态是否自然、脚是否打滑 |
 | 3 | `vx = +0.4` | 跟得很好 | 膝/踝有无明显抖动（仿真无伺服延迟，真机会抖） |
 | 4 | `vx = +0.6` | 基本能跟 | 开始出现小跑？ |
-| 5 | `vx = +1.0` | 1.0 指令实测约 1.15（+4%） | 量程顶，随时准备收杆 |
+| 5 | `vx = +0.8` | 0.8 指令实测约 0.92（+15%，云端 0.6 时跟得最准） | 量程顶，随时准备收杆 |
 | 6 | 回 0，再 `L2 + B` | — | 记录停下来的距离 |
-| 7 | `wz = ±2.0`（单独一轮） | 原地转、不漂 | 转向是否顺、有没有侧滑 |
+| 7 | `wz = ±1.2`（单独一轮） | 1.0 rad/s 实测 0.71 rad/s、5 s 转 200°、漂 0.23 m | 转向顺不顺、收杆后能不能稳住 |
 | 8 | `vy = ±0.2`（单独一轮，谨慎） | **+0.2 → +0.39、−0.2 → −0.28（过冲）** | 推一点就会超意图，别久用 |
 | 9 | `vx = −0.3`（**最后，且只点一下**） | **发散**：3 s 倒退 1.49 m + 侧偏 0.77 m | 手放 `L2+B` 上，看到异常立刻退 |
 
@@ -222,7 +222,7 @@ printf 'vx: 0.2\nvy: 0.0\nwz: 0.0\n' > config/velocity_cmd.yaml   # 10 Hz 内生
 | 进态瞬间机器人往前扑 | 入口姿态没到位（提前切了），或吊带太松导致脚没踩实 |
 | 走起来越走越偏一侧 | 里程计漂（`v_b` 无外部修正），属已知限制，短时使用 |
 | 一给负 `vx` 就加速后退/侧滑 | 已知发散区间，立即 `L2+B` |
-| 转向时线速度明显增加 | 转向权重偏大，降 `wz` 到 ±1.0 试 |
+| 转向时线速度明显增加 | 转向权重偏大，降 `wz` 到 ±0.8 试 |
 | 编译报 `begin/end was not declared` | 见第 2 步，用 `--target g1_ctrl` 绕开 |
 
 ## 11. 还没验证过的事（上机前必须清楚）

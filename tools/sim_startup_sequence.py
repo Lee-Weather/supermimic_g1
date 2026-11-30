@@ -71,12 +71,12 @@ AXIS_PROFILES = {
     # 转向 ±2.0 rad/s（部署量程边界）
     "z": [
         (2.0, (0.0, 0.0, 0.0), "(stand)"),
-        (2.0, (0.0, 0.0, 2.0), "wz 0 -> +2.00"),
-        (4.0, (0.0, 0.0, 2.0), "wz +2.00 hold"),
+        (2.0, (0.0, 0.0, 1.2), "wz 0 -> +1.20"),
+        (4.0, (0.0, 0.0, 1.2), "wz +1.20 hold"),
         (2.0, (0.0, 0.0, 0.0), "wz -> 0"),
         (2.0, (0.0, 0.0, 0.0), "(settle)"),
-        (2.0, (0.0, 0.0, -2.0), "wz 0 -> -2.00"),
-        (4.0, (0.0, 0.0, -2.0), "wz -2.00 hold"),
+        (2.0, (0.0, 0.0, -1.2), "wz 0 -> -1.20"),
+        (4.0, (0.0, 0.0, -1.2), "wz -1.20 hold"),
         (2.0, (0.0, 0.0, 0.0), "wz -> 0"),
         (2.0, (0.0, 0.0, 0.0), "(stand)"),
     ],
@@ -266,13 +266,13 @@ def main() -> int:
     total_t = cursor + 1.8
   elif args.profile == "fast":
     # 1 m/s -> full stop -> start again (the deploy clip allows up to 1.0 m/s)
-    tl.at(9.80, "stick", "SuperMimicVelocity", "vx 0 -> 1.00")
-    tl.at(12.30, "stick", "SuperMimicVelocity", "vx 1.00 hold")
-    tl.at(17.30, "stick", "SuperMimicVelocity", "vx 1.00 -> 0")
+    tl.at(9.80, "stick", "SuperMimicVelocity", "vx 0 -> 0.80")
+    tl.at(12.30, "stick", "SuperMimicVelocity", "vx 0.80 hold")
+    tl.at(17.30, "stick", "SuperMimicVelocity", "vx 0.80 -> 0")
     tl.at(19.80, "stick", "SuperMimicVelocity", "(stopped)")
-    tl.at(22.80, "stick", "SuperMimicVelocity", "vx 0 -> 1.00 again")
-    tl.at(25.30, "stick", "SuperMimicVelocity", "vx 1.00 hold")
-    tl.at(28.30, "stick", "SuperMimicVelocity", "vx 1.00 -> 0")
+    tl.at(22.80, "stick", "SuperMimicVelocity", "vx 0 -> 0.80 again")
+    tl.at(25.30, "stick", "SuperMimicVelocity", "vx 0.80 hold")
+    tl.at(28.30, "stick", "SuperMimicVelocity", "vx 0.80 -> 0")
     tl.at(30.30, "-", "SuperMimicVelocity", "(stopped)")
     tl.at(31.30, "L2+B", "Passive", "(abort -> damping)")
     total_t = 33.0
@@ -307,19 +307,19 @@ def main() -> int:
       if t < 9.80:
         vx = 0.0
       elif t < 12.30:
-        vx = 1.00 * (t - 9.80) / 2.5
+        vx = 0.80 * (t - 9.80) / 2.5
       elif t < 17.30:
-        vx = 1.00
+        vx = 0.80
       elif t < 19.80:
-        vx = 1.00 * (1.0 - (t - 17.30) / 2.5)
+        vx = 0.80 * (1.0 - (t - 17.30) / 2.5)
       elif t < 22.80:
         vx = 0.0
       elif t < 25.30:
-        vx = 1.00 * (t - 22.80) / 2.5
+        vx = 0.80 * (t - 22.80) / 2.5
       elif t < 28.30:
-        vx = 1.00
+        vx = 0.80
       elif t < 30.30:
-        vx = 1.00 * (1.0 - (t - 28.30) / 2.0)
+        vx = 0.80 * (1.0 - (t - 28.30) / 2.0)
       else:
         vx = 0.0
     elif args.profile == "gentle":

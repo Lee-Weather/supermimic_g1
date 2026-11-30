@@ -9,11 +9,13 @@
 # FixStand.qs: row 0 is overwritten at runtime with the measured pose; row 1 is the
 # standing target. It is generated from the checkpoint's observation statistics (mean
 # joint angles of the training data) by tools/gen_fsm_config.py -- do not hand-edit,
-# the policy's zero-action pose is default_joint_pos + 0.5 * action and only a pose
+# the policy's zero-action pose is default_joint_pos + action_scale * action and only a pose
 # inside the training distribution keeps the first frames in-distribution.
 #
 # Velocity goal is body-frame [vx, vy, wz], clamped inside the package to
-# vx[-0.30, 1.00], vy[-0.20, 0.20], wz[-2.00, 2.00] (deploy range chosen 2026-11-30).
+# vx[-0.30, 0.80], vy[-0.20, 0.20], wz[-1.20, 1.20] (deploy range, 2026-11-30 second revision:
+# forward cap 1.0 -> 0.8, yaw cap 2.0 -> 1.2 because the local yaw test showed the robot loses
+# balance when a fast turn is released; 1.2 rad/s still turns ~200 deg in 3 s).
 # Limit-test measurements (TASK_20261130_047, docs/supermimic_velocity_limits.md):
 #   forward 1.1 -> 1.146 m/s (tracks),  wz +-2.0 -> turns in place, no drift
 #   reverse -0.3 -> 0.59 m/s WITH sideways drift (divergent, not a slow walk)
