@@ -54,6 +54,7 @@ class HeadlessReplay(SuperMimicViewerMixin):
     self.policy = policy
     self._gt_history: torch.Tensor | None = None
     self.compare_torch = False
+    self.reset_count = 0
     self.compare_max = 0.0
     self.compare_last = 0.0
 
@@ -125,7 +126,11 @@ class HeadlessReplay(SuperMimicViewerMixin):
       return self.policy(actor_obs)[0].cpu().numpy()
 
   def deploy_step(self, session, cmd) -> "np.ndarray":
-    """One 20 ms control step driven by the exported ONNX policy."""
+    """One 20 ms control step driven by the exported ONNX policy.
+
+    ``cmd`` goes in unmodified; the package clip lives on the C++ side, so a limit test has
+    to bypass it explicitly (``--deploy-no-clip``).
+    """
     rep = self.deploy_rep_state()
     obs = np.concatenate([np.asarray(cmd, dtype=np.float32), rep])[None, :]
     action = session.run(["actions"], {"obs": obs})[0][0]
@@ -139,6 +144,7 @@ class HeadlessReplay(SuperMimicViewerMixin):
     )[None]
     _, _, dones, _ = self.env.step(actions)
     if bool(torch.any(dones)):
+      self.reset_count += 1
       self.reset_env_supermimic()
     return actions
 
@@ -301,22 +307,26 @@ def run_ramp(env, player, args, out_dir, mediapy) -> int:
   return 0
 
 
-def run_deploy(env, player, args, out_dir, mediapy) -> int:
-  """Ramp-mode rollout where the policy is the exported ONNX artifact."""
+def _ramp_list(args) -> list[tuple[str, str]]:
+  """``name=ramp;name=ramp`` -> ordered list; falls back to a single unnamed ramp."""
+  if not args.deploy_ramps:
+    return [("deploy", args.velocity_ramp)]
+  out = []
+  for chunk in args.deploy_ramps.split(";"):
+    chunk = chunk.strip()
+    if not chunk:
+      continue
+    name, ramp = chunk.split("=", 1)
+    out.append((name.strip(), ramp.strip()))
+  return out
+
+
+def _run_one_ramp(env, player, args, session, out_dir, mediapy, name, ramp_text) -> dict:
+  """Roll one ramp, render it, and return the per-phase statistics."""
   import csv as _csv
   import shutil as _shutil
 
-  import onnxruntime as _ort
-
-  session = _ort.InferenceSession(args.deploy_onnx, providers=["CPUExecutionProvider"])
-  meta = session.get_inputs()[0]
-  print(
-    f"[replay] deploy ONNX {Path(args.deploy_onnx).name} "
-    f"input {meta.name}{tuple(meta.shape)}",
-    flush=True,
-  )
-
-  phases = parse_ramp(args.velocity_ramp)
+  phases = parse_ramp(ramp_text)
   env.reset()
   player.reset_env_supermimic()
   player._gt_history = None
@@ -327,32 +337,35 @@ def run_deploy(env, player, args, out_dir, mediapy) -> int:
   prev = (0.0, 0.0, 0.0)
   step_total = 0
 
-  player.compare_torch = bool(args.compare_torch)
   for p_idx, (steps, target) in enumerate(phases):
+    resets_before = player.reset_count
     positions = []
+    heights = []
+    tilts = []
     for i in range(steps):
       frac = (i + 1) / steps
       cmd = tuple(prev[j] + (target[j] - prev[j]) * frac for j in range(3))
+      if not args.deploy_no_clip:
+        cmd = (float(np.clip(cmd[0], *args.clip_vx)), float(np.clip(cmd[1], *args.clip_vy)),
+               float(np.clip(cmd[2], *args.clip_wz)))
       player.deploy_step(session, cmd)
-      if player.compare_torch and step_total % 25 == 0:
-        print(
-          f"[replay] torch-vs-onnx action diff {player.compare_last:.2e} "
-          f"(max so far {player.compare_max:.2e})",
-          flush=True,
-        )
       step_total += 1
       positions.append(mcmd.robot_anchor_pos_w[0, :2].detach().cpu().numpy())
+      quat = mcmd.robot_anchor_quat_w[0]
+      heights.append(float(mcmd.robot_anchor_pos_w[0, 2]))
+      # tilt from the pelvis quaternion: angle between body z and world z
+      tilts.append(float(np.degrees(np.arccos(np.clip(
+        1.0 - 2.0 * (float(quat[1]) ** 2 + float(quat[2]) ** 2), -1.0, 1.0)))))
       frame = _render(env)
       if frame is not None:
         if args.overlay:
-          quat = mcmd.robot_anchor_quat_w[0]
           lin_b = _quat_rot_inv(quat, mcmd.robot_anchor_lin_vel_w[0]).cpu().numpy()
           ang_b = _quat_rot_inv(quat, mcmd.robot_anchor_ang_vel_w[0]).cpu().numpy()
           frame = _draw_overlay(frame, [
-            f"CMD  vx {cmd[0]:+.2f}  vy {cmd[1]:+.2f}  wz {cmd[2]:+.2f}",
-            f"ACT  vx {lin_b[0]:+.2f}  vy {lin_b[1]:+.2f}  wz {ang_b[2]:+.2f}",
-            f"phase {p_idx + 1}/{len(phases)}   t {step_total / 50.0:5.1f}s   "
-            f"ONNX deploy path",
+            f"{name}  CMD vx {cmd[0]:+.2f}  vy {cmd[1]:+.2f}  wz {cmd[2]:+.2f}",
+            f"ACT vx {lin_b[0]:+.2f}  vy {lin_b[1]:+.2f}  wz {ang_b[2]:+.2f}",
+            f"phase {p_idx + 1}/{len(phases)}  t {step_total / 50.0:5.1f}s  "
+            f"z {heights[-1]:.2f} m  tilt {tilts[-1]:4.1f}deg",
           ])
         frames.append(frame)
 
@@ -361,29 +374,58 @@ def run_deploy(env, player, args, out_dir, mediapy) -> int:
     duration = max((len(arr) - 1) * 0.02, 1e-6)
     mean_speed = float(deltas.sum() / duration)
     displacement = float(np.linalg.norm(arr[-1] - arr[0])) if len(arr) > 1 else 0.0
+    # signed axis speeds are what matters for a limit test
+    dx = float(arr[-1][0] - arr[0][0])
+    dy = float(arr[-1][1] - arr[0][1])
     cmd_txt = f"{target[0]:+.2f},{target[1]:+.2f},{target[2]:+.2f}"
     print(
-      f"[replay] phase{p_idx:02d} cmd_target={cmd_txt} steps={steps} "
-      f"mean_speed={mean_speed:.3f} m/s disp={displacement:.2f} m",
+      f"[replay] {name} phase{p_idx:02d} cmd={cmd_txt} mean_speed={mean_speed:.3f} "
+      f"dx={dx:+.2f} dy={dy:+.2f} minZ={min(heights):.2f} maxTilt={max(tilts):4.1f} "
+      f"resets={player.reset_count - resets_before} "
+      f"{'FELL' if min(heights) < 0.45 else 'ok'}",
       flush=True,
     )
-    rows.append({"phase": p_idx, "steps": steps, "cmd_target": cmd_txt,
-                 "mean_speed_mps": f"{mean_speed:.3f}",
-                 "displacement_m": f"{displacement:.2f}"})
+    rows.append({
+      "phase": p_idx, "steps": steps, "cmd": cmd_txt,
+      "mean_speed_mps": f"{mean_speed:.3f}", "dx_m": f"{dx:+.2f}", "dy_m": f"{dy:+.2f}",
+      "min_height_m": f"{min(heights):.2f}", "max_tilt_deg": f"{max(tilts):.1f}",
+      "resets": player.reset_count - resets_before,
+    })
     prev = target
 
-  video = out_dir / "deploy_onnx_mujoco.mp4"
+  video = out_dir / f"deploy_onnx_{name}.mp4"
   if frames:
     mediapy.write_video(str(video), frames, fps=50)
-    _shutil.copy2(video, out_dir / "deploy_onnx_mujoco_mp4.pt")
-    mediapy.write_image(str(out_dir / "deploy_onnx_mujoco_mid.png"), frames[len(frames) // 2])
-    _shutil.copy2(out_dir / "deploy_onnx_mujoco_mid.png",
-                  out_dir / "deploy_onnx_mujoco_mid_png.pt")
-    print(f"[replay] wrote {video} ({len(frames)} frames = {len(frames) / 50:.1f}s)", flush=True)
-  with (out_dir / "deploy_onnx_phases.csv").open("w", newline="", encoding="utf-8") as fh:
+    _shutil.copy2(video, out_dir / f"deploy_onnx_{name}_mp4.pt")
+    mediapy.write_image(str(out_dir / f"deploy_onnx_{name}_mid.png"),
+                        frames[len(frames) // 2])
+    _shutil.copy2(out_dir / f"deploy_onnx_{name}_mid.png",
+                  out_dir / f"deploy_onnx_{name}_mid_png.pt")
+    print(f"[replay] wrote {video} ({len(frames)} frames = {len(frames) / 50:.1f}s)",
+          flush=True)
+  with (out_dir / f"deploy_onnx_{name}_phases.csv").open("w", newline="",
+                                                          encoding="utf-8") as fh:
     w = _csv.DictWriter(fh, fieldnames=list(rows[0]))
     w.writeheader()
     w.writerows(rows)
+  return {"name": name, "phases": len(rows)}
+
+
+def run_deploy(env, player, args, out_dir, mediapy) -> int:
+  """Deploy-path rollout; one video per ramp (per axis, for limit tests)."""
+  import onnxruntime as _ort
+
+  session = _ort.InferenceSession(args.deploy_onnx, providers=["CPUExecutionProvider"])
+  meta = session.get_inputs()[0]
+  print(
+    f"[replay] deploy ONNX {Path(args.deploy_onnx).name} input {meta.name}"
+    f"{tuple(meta.shape)}  clip={'OFF (limit test)' if args.deploy_no_clip else 'package'}",
+    flush=True,
+  )
+  player.compare_torch = bool(args.compare_torch)
+  for name, ramp in _ramp_list(args):
+    print(f"[replay] === ramp {name}: {ramp}", flush=True)
+    _run_one_ramp(env, player, args, session, out_dir, mediapy, name, ramp)
   print("[replay] deploy rollout done", flush=True)
   return 0
 
@@ -427,6 +469,13 @@ def main() -> int:
   ap.add_argument("--no-overlay", dest="overlay", action="store_false")
   ap.add_argument("--dump-model", action="store_true", default=False,
                   help="write the env's compiled MJCF and exit (local parity work)")
+  ap.add_argument("--deploy-ramps", default=None,
+                  help="'name=ramp;name=ramp' -> one video per ramp (limit tests)")
+  ap.add_argument("--deploy-no-clip", action="store_true", default=False,
+                  help="bypass the package velocity clip (limit test only)")
+  ap.add_argument("--clip-vx", type=float, nargs=2, default=(-0.1, 1.0))
+  ap.add_argument("--clip-vy", type=float, nargs=2, default=(-0.1, 0.1))
+  ap.add_argument("--clip-wz", type=float, nargs=2, default=(-1.5, 1.5))
   ap.add_argument("--compare-torch", action="store_true", default=False,
                   help="diff the ONNX action against the training actor each step")
   ap.add_argument("--deploy-onnx", default=None,
