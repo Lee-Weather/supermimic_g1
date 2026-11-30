@@ -178,6 +178,46 @@ C++ 侧不需要改（`Core::targets` 早就是 `default + scale[i] * action[i]`
 **连带解释**：本机手搭 MuJoCo 场景之前怎么调都摔，就是因为用了 0.5（膝 1.43×）；
 云端 `--deploy-onnx` 回放是让 env 自己套动作项缩放，所以那些视频是**对的**。
 
+## 2.8 入口站姿"张开双臂"的原因与修正（2026-11-30）
+
+原来 `FixStand` 的目标站姿取的是**训练数据关节角均值**。但数据里的手臂本来就偏外：
+
+| 关节 | 数据均值 | 数据 p5 / p95 | 说明 |
+|---|---|---|---|
+| 左肩 roll | **+0.459 rad** | +0.266 / +1.107 | 平均外展约 26°，极端可到 63° |
+| 右肩 roll | **−0.499 rad** | −1.036 / −0.301 | 同上（镜像） |
+| 左肘 | +1.059 rad | +0.455 / +1.361 | 平均弯曲约 61° |
+
+这些数字来自 63 条行走/跑步片段（UMR 重定向），"平均值"把摆臂幅度也平均了进去，
+所以生成出来的不是任何人真正站立时的姿态 —— 视觉上就是双臂张开、肘部抬着。
+
+**修正**：入口姿态改为**策略的零动作姿态** `default_joint_pos`（mjlab 的 KNEES_BENT keyframe：
+肩 roll ±0.2、肘 0.6、髋 pitch −0.312、膝 0.669、踝 pitch −0.363）。好处两条：
+
+1. 视觉上是自然站姿（肘 34°、手臂贴身）；
+2. `q_des = default + scale·a`，进态瞬间如果 a≈0，**目标就等于当前位置，没有跳变**；
+   而且仍在训练分布内（膝 0.669 相对数据 θ̄=0.342/σ=0.386 约 +0.85σ）。
+
+`deploy.yaml` 里 `entry_pose` 与 `FixStand.qs[1]` 现在**逐关节完全相同**（最大差 0.0），
+两者都由同一份 `default_joint_pos` 生成，进态距离校验不会误报。
+
+三个候选姿态的仿真站立测试（10 s、指令 0、per-joint 缩放）：
+
+| 入口姿态 | mean_speed | z | 腕行程 |
+|---|---|---|---|
+| 数据均值（旧） | 0.012 m/s | 0.79 m | 0.09–0.22 rad |
+| `default_joint_pos`（新） | 0.043 m/s | 0.79 m | 0.15–0.39 rad |
+| 最静止 clip 首帧 | 0.026 m/s | 0.78 m | 0.11–0.24 rad |
+
+三者都稳；选择 `default_joint_pos` 是为了**视觉自然 + 进态无跳变**，不是为了稳定性。
+
+想回到旧行为（数据均值）或改成某条 clip 的首帧：
+
+```bash
+python tools/export_supermimic.py --entry-pose mean        # 或 default
+python tools/gen_fsm_config.py --entry-pose mean           # 或 default / clip
+```
+
 ## 3. 还缺什么（真机之前必须补）
 
 1. **对拍**：`supermimic_offline` 已能构建，缺一份快照 CSV 与 Python 端对拍（格式见 `tools/supermimic_offline.cpp` 头注释，68 列）。

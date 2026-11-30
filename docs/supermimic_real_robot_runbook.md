@@ -140,6 +140,31 @@ FSM: Start Passive
 SuperMimic stopping: Joint 3 is 0.83 rad from the entry pose (limit 0.6); reach FixStand first
 ```
 
+## 6.5 入口站姿：手臂为什么不再"张开"
+
+`FixStand` 的目标姿态来自 `supermimic_velocity.yaml` 的 `qs[1]`（29 维；`qs[0]` 是占位，进态时
+被实测姿态覆盖），现在是**策略的零动作姿态** `default_joint_pos`（mjlab 的 KNEES_BENT keyframe）：
+肩 roll ±0.2、肘 0.6、髋 pitch −0.312、膝 0.669、踝 pitch −0.363。
+
+理由：
+1. 视觉上是自然站姿（肘 34°、手臂贴身）；
+2. `q_des = default + scale·a`，进态瞬间 a≈0 时目标就等于当前姿态，**没有跳变**；
+3. 仍在训练分布内（膝 0.669 ≈ +0.85σ）。
+
+**早期版本是用训练数据均值，所以会"张开双臂"**：63 条行走/跑步片段里手臂本来就偏外——
+左肩 roll 均值 +0.459（p95 +1.107）、右肩 −0.499、肘 +1.06 rad，即平均外展 26°、肘弯 61°。
+那是"摆臂幅度的平均"，不是任何人站着的姿势。
+
+`deploy.yaml` 的 `entry_pose` 与 `qs[1]` 由同一份 `default_joint_pos` 生成、逐关节相同
+（最大差 0.0）。进态时会逐关节比对，任一处偏差 > 0.6 rad 就拒绝启动并指出是哪个关节。
+
+要换姿态（别手改 yaml）：
+
+```bash
+python3 tools/export_supermimic.py --entry-pose default|mean
+python3 tools/gen_fsm_config.py  --entry-pose default|mean|clip
+```
+
 ## 7. 给速度（摇杆，和行走控制器同一套映射）
 
 | 摇杆 | 轴 | 满杆输出 |

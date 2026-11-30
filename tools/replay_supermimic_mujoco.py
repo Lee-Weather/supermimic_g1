@@ -199,8 +199,9 @@ def main() -> int:
     ap.add_argument("--no-overlay", action="store_true")
     ap.add_argument("--force-action-scale", type=float, default=None,
                     help="override with a flat action scale (reproduces the robot bug)")
-    ap.add_argument("--spawn", choices=["dataset", "entry"], default="dataset",
-                    help="entry: start at the FixStand entry pose from deploy.yaml")
+    ap.add_argument("--spawn", choices=["dataset", "entry", "default"], default="dataset",
+                    help="entry: FixStand entry_pose from deploy.yaml; "
+                         "default: the policy's zero-action pose (default_joint_pos)")
     args = ap.parse_args()
 
     repo = Path(args.repo).resolve()
@@ -246,7 +247,10 @@ def main() -> int:
         if d["joint_pos"].shape[0] > 100 and np.abs(d["root_lin_vel_w"]).mean() < 0.05:
             stand = d
             break
-    if args.spawn == "entry":
+    if args.spawn == "default":
+        q0 = default_q.copy()
+        print("[replay] spawn = default_joint_pos (policy zero-action pose)")
+    elif args.spawn == "entry":
         q0 = np.asarray(cfg["entry_pose"], dtype=float)
         print("[replay] spawn = FixStand entry_pose (training-data mean pose)")
     else:

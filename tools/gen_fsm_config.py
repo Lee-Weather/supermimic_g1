@@ -62,6 +62,10 @@ def main() -> int:
                     default="deploy/G1_deploy/deploy/robots/g1_29dof/config/"
                             "dance2_subject3_30s.yaml",
                     help="BeyondMimic config to borrow Passive kp/kd from")
+    ap.add_argument("--entry-pose", choices=("default", "mean", "clip"), default="default",
+                    help="default: policy zero-action pose (KNEES_BENT); "
+                         "mean: mean joint angle of the training data; "
+                         "clip: first frame of the most static training clip")
     ap.add_argument("--targets", nargs="+", default=[
         "deploy/supermimic_patch/robots/g1_29dof/config/supermimic_velocity.yaml",
         "deploy/G1_deploy/deploy/robots/g1_29dof/config/supermimic_velocity.yaml",
@@ -72,7 +76,25 @@ def main() -> int:
     source = yaml.safe_load((repo / args.source_config).read_text(encoding="utf-8"))
     weights = strip_index_suffix(load_state_dict(str(repo / args.model_dir / "actor.pt")))
     mean = weights["obs_normalizer._mean"].reshape(-1)
-    entry_pose = [round(float(v), 5) for v in mean[10:39]]  # qj block of rep_state
+    if args.entry_pose == "default":
+        from g1_robot_constants import default_joint_pos
+        entry_pose = [round(float(v), 5) for v in default_joint_pos()]
+        entry_source = "default_joint_pos (policy zero-action pose)"
+    elif args.entry_pose == "clip":
+        import numpy as _np
+        best = None
+        for cand in sorted((repo / "datasets/walk_only/npz").glob("*.npz")):
+            data = _np.load(cand)
+            speed = float(_np.abs(data["root_lin_vel_w"]).mean())
+            if best is None or speed < best[1]:
+                best = (data, speed)
+        if best is None:
+            raise SystemExit("no training clips found for --entry-pose clip")
+        entry_pose = [round(float(v), 5) for v in best[0]["joint_pos"][0, :29]]
+        entry_source = "first frame of the most static clip"
+    else:
+        entry_pose = [round(float(v), 5) for v in mean[10:39]]  # qj block of rep_state
+        entry_source = "mean joint angle of the training data"
     if len(entry_pose) != 29:
         raise SystemExit("unexpected rep_state layout")
 
@@ -113,7 +135,7 @@ def main() -> int:
         path.write_text(text, encoding="utf-8")
         written.append(path)
 
-    print("entry pose (training data mean qj):")
+    print(f"entry pose [{args.entry_pose}] from {entry_source}:")
     print(" ", [round(v, 3) for v in entry_pose])
     print("kp/kd from Passive/FixStand config, ts = [0, 3] s")
     for path in written:

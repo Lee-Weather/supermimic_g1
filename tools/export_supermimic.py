@@ -255,6 +255,8 @@ def main() -> int:
     ap.add_argument("--repo", default=".")
     ap.add_argument("--model-dir", default="models/g1_walk_velocity_30k_20261126")
     ap.add_argument("--tasks", nargs="+", default=["velocity"], choices=["velocity", "motion"])
+    ap.add_argument("--entry-pose", choices=("default", "mean"), default="default",
+                    help="default: policy zero-action pose; mean: training-data mean")
     ap.add_argument("--clip-vx", type=float, nargs=2, default=(-0.3, 1.0),
                     help="deploy vx clip (must stay inside the trained range)")
     ap.add_argument("--clip-vy", type=float, nargs=2, default=(-0.2, 0.2))
@@ -288,10 +290,17 @@ def main() -> int:
     lower, upper = g1.joint_limits(repo / g1.G1_XML)
 
     beyond = yaml.safe_load((repo / BEYONDMIMIC_YAML).read_text(encoding="utf-8"))
-    # Entry pose for FixStand / takeover check: the training data's mean joint angles,
-    # i.e. the centre of the distribution the velocity policy was trained on.
-    entry_pose = [round(float(v), 6)
-                  for v in weights["obs_normalizer._mean"].reshape(-1)[10:39]]
+    # Entry pose for FixStand / takeover check.
+    #   default: the policy's zero-action pose (action offset) -> natural stand, no target jump
+    #   mean:    centre of the training distribution (arms sit ~26 deg out in the data, so this
+    #            looks like "arms spread" even though it is in-distribution)
+    if args.entry_pose == "mean":
+        entry_pose = [round(float(v), 6)
+                      for v in weights["obs_normalizer._mean"].reshape(-1)[10:39]]
+        entry_pose_mode = "mean"
+    else:
+        entry_pose = [round(float(v), 6) for v in default_q]
+        entry_pose_mode = "default"
     config = {
         "format": "supermimic_g1_gencoord_v1",
         "policy": {e["task"]: e["policy"] for e in exported},
@@ -329,6 +338,7 @@ def main() -> int:
             "window_frames": 25,
             "note": "deploy does NOT add command noise; ranges are the outer envelope",
         },
+        "entry_pose_mode": entry_pose_mode,
         "entry_pose": entry_pose,
         "safety": {
             "max_start_error": 0.6,
