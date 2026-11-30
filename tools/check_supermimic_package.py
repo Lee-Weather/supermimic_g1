@@ -133,8 +133,8 @@ def main() -> int:
     print("\n".join(f"[FAIL] {p}" for p in problems))
     return 1
 
-  manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-  text = deploy_path.read_text(encoding="utf-8")
+  manifest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
+  text = deploy_path.read_text(encoding="utf-8-sig")
 
   checks: list[tuple[str, bool, str]] = []
   checks.append(("policy sha256", sha256(onnx_path) ==
