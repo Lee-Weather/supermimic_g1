@@ -9,6 +9,9 @@ import torch
 from mjlab.envs import ManagerBasedRlEnv, ManagerBasedRlEnvCfg
 from mjlab.managers import ObservationGroupCfg, ObservationTermCfg
 from mjlab.managers.scene_entity_config import SceneEntityCfg
+from mjlab.tasks.tracking.config.f1.env_cfgs import (
+  weichai_f1_29_flat_tracking_env_cfg,
+)
 from mjlab.tasks.tracking.config.g1.env_cfgs import unitree_g1_flat_tracking_env_cfg
 from mjlab.tasks.tracking.mdp.commands import MotionCommand
 from mjlab.utils.noise import UniformNoiseCfg as Unoise
@@ -159,11 +162,11 @@ def _goal_obs_group() -> ObservationGroupCfg:
   )
 
 
-def gencoord_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
-  """Create generalized-coordinate world model environment configuration based on G1 tracking."""
-  cfg = unitree_g1_flat_tracking_env_cfg(play=play)
-
-  cfg.commands["motion"].anchor_body_name = "pelvis"
+def _apply_gencoord(
+  cfg: ManagerBasedRlEnvCfg, anchor_body_name: str
+) -> ManagerBasedRlEnvCfg:
+  """Turn a mjlab tracking cfg into a gencoord world-model cfg in place."""
+  cfg.commands["motion"].anchor_body_name = anchor_body_name
 
   cfg.observations["actor"] = _sensor_actor_group()
 
@@ -198,6 +201,23 @@ def gencoord_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
   cfg.terminations.pop("ee_body_pos", None)
 
   return cfg
+
+
+def gencoord_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
+  """Generalized-coordinate world model env on the G1 tracking task."""
+  return _apply_gencoord(unitree_g1_flat_tracking_env_cfg(play=play), "pelvis")
+
+
+def gencoord_f1_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
+  """Generalized-coordinate world model env on the Weichai F1-29 tracking task.
+
+  The only robot-dependent line is the anchor body: F1's root link is
+  ``base_link`` (G1's is ``pelvis``). Everything else -- the 68-D rep state, the
+  goal group, the reward/termination surgery -- is joint-count agnostic.
+  """
+  return _apply_gencoord(
+    weichai_f1_29_flat_tracking_env_cfg(play=play), "base_link"
+  )
 
 
 def maxcoord_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:

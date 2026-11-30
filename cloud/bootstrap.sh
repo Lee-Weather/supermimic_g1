@@ -160,19 +160,34 @@ import supermimic.tasks  # noqa: F401
 print("mjlab + supermimic import OK", flush=True)
 PY
 
-say "=== 6. pack the motion dataset (npz -> packed, ~20 s) ==="
-if [ -d "$ROOT/datasets/walk_only/npz" ] && [ ! -d "$ROOT/datasets/walk_only/packed" ]; then
-  "$VENV/bin/python" -u "$ROOT/mjlab_research/src/mjlab/scripts/pack_motions.py" \
-    --input "$ROOT/datasets/walk_only/npz/*.npz" \
-    --output "$ROOT/datasets/walk_only/packed"
-fi
+say "=== 6. pack the motion datasets (npz -> packed, ~20 s each) ==="
+for dataset in walk_only f1_umr; do
+  if [ -d "$ROOT/datasets/$dataset/npz" ] && [ ! -d "$ROOT/datasets/$dataset/packed" ]; then
+    "$VENV/bin/python" -u "$ROOT/mjlab_research/src/mjlab/scripts/pack_motions.py" \
+      --input "$ROOT/datasets/$dataset/npz/*.npz" \
+      --output "$ROOT/datasets/$dataset/packed"
+  fi
+done
 
-say "=== 7. smoke: 20 iterations, 64 envs ==="
+say "=== 7. preflight + smoke: 20 iterations, 64 envs ==="
 cd "$ROOT"
+# The smoke runs whichever robot the caller is about to train: cloud/launch.py
+# exports SMOKE_TASK, so an F1 launch fails here (cheaply) instead of 10 minutes
+# into the real run.
+SMOKE_TASK="${SMOKE_TASK:-SuperMimic-GenCoord-G1}"
+case "$SMOKE_TASK" in
+  *F1*) SMOKE_DATA="$ROOT/datasets/f1_umr/packed" ;;
+  *)    SMOKE_DATA="$ROOT/datasets/walk_only/packed" ;;
+esac
+say "  task=$SMOKE_TASK data=$SMOKE_DATA"
+if [ "$SMOKE_TASK" = "SuperMimic-GenCoord-F1" ]; then
+  "$VENV/bin/python" -u "$ROOT/tools/preflight_f1.py" --motion-file "$SMOKE_DATA" \
+    || { echo "[FATAL] F1 preflight failed"; exit 1; }
+fi
 # tyro bool flags need an explicit value: `--runner.headless True`, not `--runner.headless`.
-"$VENV/bin/python" -u supermimic/src/supermimic/scripts/train.py SuperMimic-GenCoord-G1 \
+"$VENV/bin/python" -u supermimic/src/supermimic/scripts/train.py "$SMOKE_TASK" \
   --num-envs 64 \
-  --motion-file "$ROOT/datasets/walk_only/packed" \
+  --motion-file "$SMOKE_DATA" \
   --runner.max-iterations 20 \
   --runner.headless True \
   || { echo "[FATAL] smoke training failed"; exit 1; }

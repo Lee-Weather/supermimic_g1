@@ -34,6 +34,7 @@ TRAIN = ROOT / "supermimic/src/supermimic/scripts/train.py"
 REPLAY = ROOT / "supermimic/src/supermimic/scripts/replay_headless.py"
 BOOTSTRAP = ROOT / "cloud/bootstrap.sh"
 TASK_ID = "Supermimic-GenCoord-G1".replace("Supermimic", "SuperMimic")
+F1_TASK_ID = "SuperMimic-GenCoord-F1"
 
 # The pod's shell is polluted by the image's Isaac Sim / conda environment: PYTHONHOME and
 # PYTHONPATH point at IsaacLab's bundled stdlib, which makes any other interpreter abort with
@@ -68,13 +69,14 @@ def clean_env() -> dict[str, str]:
   return env
 
 
-def default_motion() -> str:
+def default_motion(task_id: str = TASK_ID) -> str:
   """mjlab treats a directory as a *packed* motion dir (needs motion_ends.npy); per-clip
   .npz files must be passed as a glob. Prefer the packed dir when bootstrap built it."""
-  packed = ROOT / "datasets/walk_only/packed"
+  dataset = "f1_umr" if "F1" in task_id else "walk_only"
+  packed = ROOT / f"datasets/{dataset}/packed"
   if packed.is_dir():
     return str(packed)
-  return str(ROOT / "datasets/walk_only/npz/*.npz")
+  return str(ROOT / f"datasets/{dataset}/npz/*.npz")
 
 
 def probe() -> int:
@@ -107,10 +109,12 @@ def run(cmd: list[str]) -> int:
 def main() -> int:
   ap = argparse.ArgumentParser()
   ap.add_argument("--probe", action="store_true")
+  # Which robot's task to train/replay. G1 keeps the default so old payloads still work.
+  ap.add_argument("--task-id", choices=(TASK_ID, F1_TASK_ID), default=TASK_ID)
   ap.add_argument("--num-envs", type=int, default=1024)
   ap.add_argument("--iters", type=int, default=100000)
   ap.add_argument("--save-interval", type=int, default=2000)
-  ap.add_argument("--motion-file", default=default_motion())
+  ap.add_argument("--motion-file", default=None)
   ap.add_argument("--skip-bootstrap", action="store_true")
   # Task-slot mix: default is motion-only. --velocity-mix 0.5 trains the
   # downstream velocity-command head alongside motion tracking.
@@ -132,6 +136,11 @@ def main() -> int:
   if args.probe:
     return probe()
 
+  # Resolve the motion dataset after the task id is known (F1 vs G1 ship different sets).
+  if args.motion_file is None:
+    args.motion_file = default_motion(args.task_id)
+  print(f"[launch] task={args.task_id} motion={args.motion_file}", flush=True)
+
   if args.velocity_mix is not None:
     motion_mix = args.motion_mix if args.motion_mix is not None else 1.0 - args.velocity_mix
     TASK_ENV["SM_MIX_MOTION"] = str(motion_mix)
@@ -143,6 +152,9 @@ def main() -> int:
 
   if not VENV_PY.exists() and not args.skip_bootstrap:
     print(f"[launch] venv missing at {VENV_DIR} -> bootstrap (one-time, ~10 min)", flush=True)
+    # Bootstrap's own 20-iteration smoke should exercise the robot we are about to
+    # train, not always G1: a broken F1 asset then fails in ~1 min, not 10.
+    os.environ["SMOKE_TASK"] = args.task_id
     code = run(["bash", str(BOOTSTRAP)])
     if code != 0:
       print(f"[launch] bootstrap failed with {code}", flush=True)
@@ -158,7 +170,7 @@ def main() -> int:
       return 2
     cmd = [
       str(VENV_PY), "-u", str(REPLAY),
-      "--task-id", TASK_ID,
+      "--task-id", args.task_id,
       "--model-dir", args.model_dir,
       "--task", args.replay_task,
       "--steps", str(args.replay_steps),
@@ -176,7 +188,7 @@ def main() -> int:
     return run(cmd)
 
   cmd = [
-    str(VENV_PY), "-u", str(TRAIN), TASK_ID,
+    str(VENV_PY), "-u", str(TRAIN), args.task_id,
     "--num-envs", str(args.num_envs),
     "--motion-file", args.motion_file,
     "--runner.max-iterations", str(args.iters),
