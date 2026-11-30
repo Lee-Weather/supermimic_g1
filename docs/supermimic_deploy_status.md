@@ -62,8 +62,8 @@
 |---|---|
 | ONNX vs numpy 参考实现 | ✅ `3.5e-06` |
 | 观测布局 / 归一化公式 | ✅ 用 checkpoint 统计量反证 |
-| C++ 编译 | ❌ 未编译（本机无 g++/Eigen/yaml-cpp/onnxruntime） |
-| C++ 与 Python 对拍 | ❌ 未跑（需要先编译 + 录一段快照 CSV） |
+| C++ 编译 | ✅ 已在 `robot@10.12.201.5`（x86_64, Ubuntu 20.04, GCC 13.1）编译通过 |
+| C++ 与 Python 对拍 | ❌ 未跑（`supermimic_offline` 已构建，还差一段快照 CSV） |
 | 闭环回放（MuJoCo） | ⚠️ 云上 `--deploy-onnx` 正在跑；本机手搭场景不稳定，见下 |
 
 ### 本机手搭场景为什么不能用
@@ -85,10 +85,49 @@
 `replay_headless.py --dump-model`：一次云端回放就能导出 `mjlab_compiled.xml`
 和解析后的 `mjlab_sim_options.txt`，之后本机 100% 复刻训练仿真。
 
+## 2.5 编译结果（2026-11-30，`robot@10.12.201.5`）
+
+机器：x86_64 / Ubuntu 20.04 / GCC 13.1 / CMake 4.3.1，**无 sudo 权限**，且未安装 Unitree SDK。
+
+在 `~/sm_try` 里搭了一套不落系统的依赖链（编译完已按要求删除，释放 757 MB）：
+
+| 依赖 | 来源 |
+|---|---|
+| yaml-cpp 0.8.0 / spdlog 1.14.1 / fmt 10.2.1 | 源码 clone 后 `cmake --install` 到私有 prefix（CMake 4 需要 `-DCMAKE_POLICY_VERSION_MINIMUM=3.5`） |
+| Eigen3 3.3 | 系统自带 |
+| Boost.program_options | 系统自带 |
+| ONNX Runtime 1.22.0 | 仓库内 `deploy/thirdparty/` 已有 |
+| Unitree SDK2 + vendored cyclonedds | `github.com/unitreerobotics/unitree_sdk2`（含预编译 `libunitree_sdk2.a`、`libddsc.so`、`libddscxx.so` 与 `thirdparty/include/ddscxx`） |
+
+结果：
+
+```text
+supermimic/core.h + package.h   : PASS（-Wall -Wextra 无警告）
+State_SuperMimic.cpp            : PASS
+supermimic_offline (链接)       : PASS（464 KB）
+g1_ctrl --target 全量编译+链接   : PASS（4.98 MB，ldd 无缺失库，--help 正常）
+```
+
+**编译抓到的真问题（已修）**：`lowstate->joystick` 必须取**非 const** 引用——
+`unitree::common::Axis::operator()()` 是非 const 成员，写 `const auto&` 会报
+`no match for call to '(const unitree::common::Axis) ()'`。这是只看代码看不出来的。
+
+**顺带发现（不是我写的）**：`deploy/tools/beyondmimic_offline.cpp` 在 GCC 13 下报
+`‘begin’/‘end’ was not declared in this scope`（缺 `#include <iterator>`），会让默认
+`cmake --build` 整体失败。绕开办法：`cmake --build <build> --target g1_ctrl`，
+或给那个文件补 `<iterator>`。
+
+**真机上要用的编译命令**（SDK 已正常安装时不需要额外的 cyxlone 参数）：
+
+```bash
+cd ~/G1_deploy
+bash tools/build_g1_deploy.sh                     # SDK 在 /usr/local
+UNITREE_SDK_PREFIX=/opt/unitree_robotics bash tools/build_g1_deploy.sh
+```
+
 ## 3. 还缺什么（真机之前必须补）
 
-1. **编译**：`cd G1_deploy && bash tools/build_g1_deploy.sh`（或按 README 手工 cmake），
-   然后把 `supermimic_offline` 跑一遍，用同一段快照 CSV 与 Python 对拍。
+1. **对拍**：`supermimic_offline` 已能构建，缺一份快照 CSV 与 Python 端对拍（格式见 `tools/supermimic_offline.cpp` 头注释，68 列）。
 2. ~~摇杆接入~~ **已接**：`vx=+ly, vy=-lx, wz=-rx`，与 `velocity_commands` 观测逐字一致。
 3. **里程计漂移**（速度指令现已按 2026-11-30 定的量程 vx[-0.3,1.0] / vy[±0.2] / wz[±2.0] 打包，后退与侧移虽在训练范围内但闭环不稳，见 `docs/supermimic_velocity_limits.md`）。**里程计漂移**：速度模式下 `v_b` 全靠 `LegOdometry`，训练时用的是**真值速度**；
    这是 sim2real 最大的未验证项，先低速、短时、吊带。
