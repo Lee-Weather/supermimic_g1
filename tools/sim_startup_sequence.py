@@ -47,6 +47,46 @@ DEFAULT_POLICY_DIR = "deploy/G1_deploy/deploy/robots/g1_29dof/config/policy/supe
 DEFAULT_FSM_CONFIG = "deploy/G1_deploy/deploy/robots/g1_29dof/config/supermimic_velocity.yaml"
 
 
+# 每个轴单独跑一遍（都从完整启动流程开始），避免上一段动作影响下一段的判读
+AXIS_PROFILES = {
+    # 0.6 m/s 前向巡航
+    "x06": [
+        (2.0, (0.0, 0.0, 0.0), "(stand)"),
+        (2.5, (0.6, 0.0, 0.0), "vx 0 -> 0.60"),
+        (6.0, (0.6, 0.0, 0.0), "vx 0.60 cruise"),
+        (2.5, (0.0, 0.0, 0.0), "vx 0.60 -> 0"),
+        (2.5, (0.0, 0.0, 0.0), "(stopped)"),
+    ],
+    # 侧移 ±0.2 m/s（部署量程边界）
+    "y": [
+        (2.0, (0.0, 0.0, 0.0), "(stand)"),
+        (1.5, (0.0, 0.2, 0.0), "vy 0 -> +0.20"),
+        (2.0, (0.0, 0.2, 0.0), "vy +0.20 hold"),
+        (2.5, (0.0, 0.0, 0.0), "vy -> 0 (settle)"),
+        (1.5, (0.0, -0.2, 0.0), "vy 0 -> -0.20"),
+        (2.0, (0.0, -0.2, 0.0), "vy -0.20 hold"),
+        (3.0, (0.0, 0.0, 0.0), "vy -> 0 (settle)"),
+        (1.5, (0.0, 0.0, 0.0), "(stand)"),
+    ],
+    # 转向 ±2.0 rad/s（部署量程边界）
+    "z": [
+        (2.0, (0.0, 0.0, 0.0), "(stand)"),
+        (2.0, (0.0, 0.0, 2.0), "wz 0 -> +2.00"),
+        (4.0, (0.0, 0.0, 2.0), "wz +2.00 hold"),
+        (2.0, (0.0, 0.0, 0.0), "wz -> 0"),
+        (2.0, (0.0, 0.0, 0.0), "(settle)"),
+        (2.0, (0.0, 0.0, -2.0), "wz 0 -> -2.00"),
+        (4.0, (0.0, 0.0, -2.0), "wz -2.00 hold"),
+        (2.0, (0.0, 0.0, 0.0), "wz -> 0"),
+        (2.0, (0.0, 0.0, 0.0), "(stand)"),
+    ],
+}
+AXIS_PROFILES["axes"] = (AXIS_PROFILES["x06"][:5]
+                         + [(1.0, (0.0, 0.0, 0.0), "(stopped)")]
+                         + AXIS_PROFILES["y"][1:]
+                         + AXIS_PROFILES["z"][1:])
+
+
 @dataclass
 class Event:
   t: float
@@ -96,9 +136,15 @@ def main() -> int:
   ap.add_argument("--height", type=int, default=480)
   ap.add_argument("--top-speed", type=float, default=0.2,
                   help="peak vx of the gentle profile (the local scene under-tracks, so keep it small)")
-  ap.add_argument("--profile", choices=("gentle", "full", "fast"), default="gentle",
+  ap.add_argument("--profile", choices=("gentle", "full", "fast", "axes", "x06", "y", "z"),
+                  default="gentle",
                   help="gentle: 0 -> 0.2 -> 0;  full: 0 -> 0.2 -> 0.4 -> 0 (local scene is "
                        "contact-limited, 0.4 m/s is where it starts to stumble)")
+  ap.add_argument("--foot-condim", type=int, default=None,
+                  help="4 adds torsional/rolling friction (MuJoCo needs condim>=4 to resist "
+                       "spin-in-place; the shipped MJCF uses 3)")
+  ap.add_argument("--foot-spring", type=float, default=None,
+                  help="D) torsional friction for condim=4 foot contacts")
   ap.add_argument("--no-gantry", action="store_true",
                   help="disable the fall-arrest spring (shows the failure mode)")
   ap.add_argument("--no-overlay", action="store_true")
@@ -137,6 +183,15 @@ def main() -> int:
         f"max_start_error = {max_start_error} rad, rate limit {max_rate} rad/s")
 
   model = build_model(repo / g1.G1_XML, kp_policy, kd_policy, effort)
+  if args.foot_condim:
+    for gi in range(model.ngeom):
+      name = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_GEOM, gi) or ""
+      if "foot" in name and "collision" in name:
+        model.geom_condim[gi] = args.foot_condim
+        if args.foot_spring is not None:
+          model.geom_friction[gi, 2] = args.foot_spring
+    print(f"[sim] foot contacts: condim={args.foot_condim}, "
+          f"torsional friction={args.foot_spring}")
   data = mujoco.MjData(model)
   substeps = int(round(step_dt / model.opt.timestep))
   body = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "pelvis")
@@ -179,6 +234,13 @@ def main() -> int:
     tl.at(17.5, "-", "SuperMimicVelocity", "(stand)")
     tl.at(18.5, "L2+B", "Passive", "(abort -> damping)")
     total_t = 20.5
+  elif args.profile in AXIS_PROFILES:
+    cursor = 7.8
+    for duration, target, label in AXIS_PROFILES[args.profile]:
+      tl.at(cursor, "stick", "SuperMimicVelocity", label)
+      cursor += duration
+    tl.at(cursor, "L2+B", "Passive", "(abort -> damping)")
+    total_t = cursor + 1.8
   elif args.profile == "fast":
     # 1 m/s -> full stop -> start again (the deploy clip allows up to 1.0 m/s)
     tl.at(9.80, "stick", "SuperMimicVelocity", "vx 0 -> 1.00")
@@ -200,7 +262,25 @@ def main() -> int:
     total_t = 20.0
 
   def command_at(t: float) -> np.ndarray:
-    if args.profile == "fast":
+    vy = wz = 0.0
+    if args.profile in AXIS_PROFILES:
+      prev = np.zeros(3)
+      cursor = 7.8
+      vx = vy = wz = 0.0
+      if t < 7.8:
+        vx = vy = wz = 0.0
+      else:
+        for duration, target, _label in AXIS_PROFILES[args.profile]:
+          if t < cursor + duration:
+            frac = (t - cursor) / max(duration, 1e-6)
+            vec = prev + (np.asarray(target) - prev) * frac
+            vx, vy, wz = float(vec[0]), float(vec[1]), float(vec[2])
+            break
+          prev = np.asarray(target, dtype=float)
+          cursor += duration
+        else:
+          vx, vy, wz = 0.0, 0.0, 0.0
+    elif args.profile == "fast":
       if t < 9.80:
         vx = 0.0
       elif t < 12.30:
@@ -243,8 +323,8 @@ def main() -> int:
         vx = 0.0
     return np.array([
         float(np.clip(vx, *clip["vx"])),
-        0.0,
-        0.0,
+        float(np.clip(vy, *clip["vy"])),
+        float(np.clip(wz, *clip["wz"])),
     ])
 
   renderer = mujoco.Renderer(model, args.height, args.width)
@@ -339,8 +419,16 @@ def main() -> int:
 
     tilt = float(np.degrees(np.arccos(np.clip(
         1 - 2 * (data.qpos[4] ** 2 + data.qpos[5] ** 2), -1.0, 1.0))))
+    yaw = float(np.degrees(np.arctan2(2 * (data.qpos[3] * data.qpos[6]
+                                          + data.qpos[4] * data.qpos[5]),
+                                      1 - 2 * (data.qpos[5] ** 2 + data.qpos[6] ** 2))))
     rows.append({"t": f"{t:.2f}", "state": state, "keys": keys,
-                 "cmd_vx": f"{cmd[0]:+.2f}", "act_vx": f"{v_b[0]:+.2f}",
+                 "cmd_vx": f"{cmd[0]:+.2f}", "cmd_vy": f"{cmd[1]:+.2f}",
+                 "cmd_wz": f"{cmd[2]:+.2f}",
+                 "act_vx": f"{v_b[0]:+.2f}", "act_vy": f"{v_b[1]:+.2f}",
+                 "act_wz": f"{w_b[2]:+.2f}",
+                 "x": f"{data.qpos[0]:+.2f}", "y": f"{data.qpos[1]:+.2f}",
+                 "yaw_deg": f"{yaw:+.1f}",
                  "z": f"{data.qpos[2]:.3f}", "tilt_deg": f"{tilt:.1f}"})
 
     renderer.update_scene(data, camera=camera)
@@ -348,7 +436,8 @@ def main() -> int:
     if not args.no_overlay:
       frame = overlay(frame, [
         f"{state}   [{keys}]",
-        f"CMD vx {cmd[0]:+.2f}   ACT vx {v_b[0]:+.2f}   wz {w_b[2]:+.2f}",
+        f"CMD {cmd[0]:+.2f},{cmd[1]:+.2f},{cmd[2]:+.2f}   "
+        f"ACT {v_b[0]:+.2f},{v_b[1]:+.2f},{w_b[2]:+.2f}",
         f"t {t:5.1f}s   z {data.qpos[2]:.2f} m   tilt {tilt:4.1f} deg",
       ])
     frames.append(frame)
