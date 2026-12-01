@@ -110,6 +110,12 @@ def main() -> int:
   parser.add_argument("--model", type=Path, default=DEFAULT_MODEL)
   parser.add_argument("--fps", type=float, default=50.0)
   parser.add_argument("--top", type=int, default=5, help="worst clips to list")
+  # 逐条物理门禁阈值（防止少量坏帧被全体分位数掩盖）
+  parser.add_argument("--z-min", type=float, default=0.48, help="逐条骨盆最低允许高度 (m)")
+  parser.add_argument("--z-max", type=float, default=0.72, help="逐条骨盆最高允许高度 (m)")
+  parser.add_argument("--max-tilt-deg", type=float, default=35.0, help="逐条根姿态最大允许倾角 (deg)")
+  parser.add_argument("--max-root-lv", type=float, default=2.0, help="逐条最大允许根线速度 (m/s)")
+  parser.add_argument("--max-joint-vel", type=float, default=14.66, help="逐条单关节最大允许角速度 (rad/s)")
   args = parser.parse_args()
 
   data, joint_names, lengths, names = load_clips(args.path)
@@ -173,8 +179,51 @@ def main() -> int:
     if peak > limit:
       problems.append(f"{field} peak {peak:.1f} {label} exceeds {limit}")
 
-  # Per-clip worst offender by peak joint speed, plus duration spread.
+  # 逐条物理门禁检查：拦截单条片段的骨盆高度异常、大倾角、超速与超电机角速度
   bounds = np.cumsum([0] + lengths)
+  q_all = data["root_quat_w"]
+  tilt_all = np.degrees(
+    np.arccos(np.clip(1.0 - 2.0 * (q_all[:, 1] ** 2 + q_all[:, 2] ** 2), -1.0, 1.0))
+  )
+  lv_all = np.linalg.norm(data["root_lin_vel_w"], axis=1)
+  jv_max_all = np.abs(data["joint_vel"]).max(axis=1)
+  z_all = data["root_pos_w"][:, 2]
+
+  clip_violations: list[str] = []
+  for i in range(len(lengths)):
+    s, e = int(bounds[i]), int(bounds[i + 1])
+    cz_min, cz_max = float(z_all[s:e].min()), float(z_all[s:e].max())
+    ctilt = float(tilt_all[s:e].max())
+    clv = float(lv_all[s:e].max())
+    cjv = float(jv_max_all[s:e].max())
+    reasons = []
+    if cz_min < args.z_min:
+      reasons.append(f"z_min={cz_min:.3f}<{args.z_min}")
+    if cz_max > args.z_max:
+      reasons.append(f"z_max={cz_max:.3f}>{args.z_max}")
+    if ctilt > args.max_tilt_deg:
+      reasons.append(f"tilt={ctilt:.1f}deg>{args.max_tilt_deg}")
+    if clv > args.max_root_lv:
+      reasons.append(f"lv={clv:.2f}>{args.max_root_lv}")
+    if cjv > args.max_joint_vel:
+      reasons.append(f"jv={cjv:.1f}>{args.max_joint_vel}")
+    if reasons:
+      clip_violations.append(f"{names[i]} ({', '.join(reasons)})")
+
+  print(
+    f"\nper-clip extremes (all {len(lengths)} clips): "
+    f"z=[{z_all.min():.3f}, {z_all.max():.3f}] m  "
+    f"max_tilt={tilt_all.max():.1f} deg  "
+    f"max_lv={lv_all.max():.2f} m/s  "
+    f"max_single_jv={jv_max_all.max():.1f} rad/s"
+  )
+  if clip_violations:
+    problems.append(f"{len(clip_violations)} clip(s) violated per-clip physics gates")
+    print(f"  ! per-clip violations ({len(clip_violations)}):")
+    for item in clip_violations[:15]:
+      print(f"    - {item}")
+
+  # Per-clip worst offender by peak joint speed, plus duration spread.
   peak_joint = np.array(
     [np.linalg.norm(data["joint_vel"][bounds[i] : bounds[i + 1]], axis=1).max()
      for i in range(len(lengths))]

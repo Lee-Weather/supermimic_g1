@@ -3,6 +3,7 @@ datasets/source/
 datasets/raw/
 datasets/lafan1_g1/
 datasets/walk_gapfill/
+datasets/f1_umr_stage2/
 datasets/*_smoke/
 datasets/*/packed/
 datasets/**/*.npy

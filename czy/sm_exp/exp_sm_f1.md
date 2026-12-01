@@ -3,7 +3,7 @@
 <a id="exp_sm_f1_1"></a>
 ## exp_sm_f1_1 · F1-29 首次接入（2026-11-30）
 
-**运行状态**：冒烟中（正式训练未开始）　**技能结论**：待验收　**任务**：`TASK_20261130_239`
+**运行状态**：已完成待回放（已跑完 30k iter，未做回放验收）　**技能结论**：待回放验收　**任务**：`TASK_20261130_239`
 **训练提交**：分支 `f1` @ `d5a0d42`　**账号**：limxeea21ezy989z@maxxspace.com
 
 ### 1. 上一轮结论与教训
@@ -109,7 +109,7 @@ F1 没有任何可引用的实验数值，本轮只有准备基线：
 | 镜像 / 算力 | `BJX00000093`/`V000136`；`ESKU000001` 1×4090D 24G（5.76 单位/h） |
 | 世界模型/actor | rep_state 68、latent 32、decoder 100（history 1）、full_state 71、goal 670、actor 93、critic 286 |
 | 控制 | 50 Hz（物理步 0.005 × decimation 4），episode 10 s |
-| 训练超参 | 沿用 G1 配方：`num_envs=1024`、iters 30000、save 1000；其余（lr/horizon/minibatch/epochs/BPTT、`slot_mix` 0.5/0.5）与 `train.py` 默认一致，未单独改动 |
+| 训练超参 | 沿用 G1 配方：`num_envs=1024`、iters 30000、save 1000；`slot_mix` 为默认纯 motion（`motion=1.0 / velocity=0.0`，未传 `--velocity-mix`）；其余（lr/horizon/minibatch/epochs/BPTT）与 `train.py` 默认一致 |
 
 ### 6. 预期与验收
 
@@ -123,25 +123,28 @@ F1 没有任何可引用的实验数值，本轮只有准备基线：
 
 ### 7. 实验结果
 
-**当前摘要**：F1 已在云端完整实例化——资产、常量、147 条数据全部被 mjlab 接受，
-preflight 的“能不能构造”问题已确认（`action_dim=29`、`full_state=71`、5 步零动作无 NaN）。
-第一次任务因 **preflight 自身的两处类型比较 bug 与一个猜错的 goal 维度**被拦下（这是设计意图：
-preflight 不就绪就不烧 GPU），修正后已重新提交，正在 bootstrap。
+**终态摘要（2026-12-01 核验）**：`TASK_20261130_239` 已正常跑完 30,000 iters（`taskStatus=5`，无 NaN、无 OOM），F1 资产/常数/数据集/世界模型/Actor 端到端全链路打通，云端产出 36 个模型文件（`0000000`–`0029000` + 最终 `actor.pt`/`critic.pt`/`world_model.pt`）。但末期平均存活仅 **~235 步（4.70 s）**，`anchor_pos` 终止占 50.1%——已查明根因是数据集中混入翻滚穿地坏片段 `#116 HDM_tr_05-03_04_120`（`z=-0.242 m`, `tilt=178.8°`）将 `ReturnSampler` 死锁在 `bin 0.9252`（72/72 次 top1），另日志尾段出现 157 次 `ls_iterations > 20` 溢出告警。本轮不作技能达标结论，直接清洗数据集进入 `exp_sm_f1_2`。
+
+| 指标（`TASK_20261130_239` 终态） | 实测值 |
+|---|---|
+| 起止 / 总时长 / 消耗 | `2026-11-30 17:43:30 → 18:55:43`，4333 s（72 min 13 s，约 6.9 单位；其中正式训练 47 min 42 s） |
+| 步数与吞吐 | `Learning iteration 2999/3000`（30,000 runner iters / 30,710,784 env-steps），**11,886–12,165 steps/s**（0.86 s / 10-iter） |
+| 末次 reward / 存活 | `Mean reward = 24.32`；`Mean episode length = 263.28`（末 72 轮均值 **235.2 步 / 4.70 s**，范围 195.6–289.2） |
+| 末次跟踪误差 | `err_anchor_pos=0.2097 m`、`err_anchor_rot=0.1481 rad`、`err_body_pos=0.1219 m`、`err_joint_pos=0.9085 rad`、`err_joint_vel=15.28 rad/s` |
+| World Model 损失 | `Loss/state=0.0017`、`Loss/joint_vel=0.0074`、`Loss/root_pos=root_ori=joint_pos=0.0000` |
+| 末 72 轮终止均值 | `time_out=1.66`、`motion_end=0.96`、**`anchor_pos=2.63`（50.1%）**、`anchor_ori=0.00` |
+| 采样热点与告警 | `sampling_top1_bin=0.9252`（72/72 次全部锁死于 `#116`）；`ls_iterations > 20` 告警 157 次；NaN = 0 |
+
+过程记录：
 
 | 时间 | 阶段 | 结果 |
 |---|---|---|
-| 16:37 | `TASK_20261130_217` 提交（`f1@b2dc38a`） | 排队 → 16:43 分到 pod |
-| 16:52–17:16 | bootstrap 1–6 步 | 驱动 535.183.01、磁盘剩 81 G、`torch 2.14.1+cu126`（`cuda_available True`）、`mjlab==1.6.0` + `mujoco-warp==4.0.1`、`warp-lang==1.17.0` |
-| 17:16 | preflight 实测输出 | `stiffness groups {20,35,49,60,65,70,90,120}`（8 组，与常数一一对应）；`env 2 / physics 0.005 / step 0.02`；`groups: actor 93, critic 286, full_state 71, goal 670`；root 高 5 步后 0.583/0.587；`PASS`：action_dim=29、obs 有限、full_state=71、reward 有限 |
-| 17:16 | preflight 报 FAIL 3 项 | ①`action scale covers 29/29` ②`joint_names ==` ③`goal 670 ≠ 700`。**①②是我用 `list` 比 `tuple`；③是常数猜错（实测 670）** |
-| 17:18:10 | `TASK_20261130_217` 失败 | bootstrap 按设计 exit 1；`runtime=2070 s`（34.5 min），花费约 3.3 单位 |
-| 17:26 | 修正并推送 `f1@d5a0d42` | `goal` 降级为 WARN；两处比较改为 `list(...)` |
-| 17:37 | 尝试重跑旧任务 | 平台返回“任务状态不可运行”（失败任务不可重跑）→ 新建任务 |
-| 17:43:11 | `TASK_20261130_239` 启动（`f1@d5a0d42`） | 17:45 进 pod，17:46 开始装 torch；**训练中** |
+| 11-30 16:37 | `TASK_20261130_217` 提交（`f1@b2dc38a`） | 排队 → 16:43 分到 pod |
+| 11-30 16:52–17:16 | bootstrap 1–6 步 | 驱动 535.183.01、磁盘剩 81 G、`torch 2.14.1+cu126`、`mjlab==1.6.0` + `mujoco-warp==4.0.1`、`warp-lang==1.17.0` |
+| 11-30 17:16 | preflight 实测输出 | `stiffness groups` 8 组全对；`actor 93, critic 286, full_state 71, goal 670`；root 高 5 步后 0.583/0.587；因 `list/tuple` 比较 bug 及 `goal` 猜错 700 报 FAIL |
+| 11-30 17:18:10 | `TASK_20261130_217` 失败 | bootstrap exit 1；`runtime=2070 s`（34.5 min），花费约 3.3 单位 |
+| 11-30 17:26 | 修正并推送 `f1@d5a0d42` | `goal` 降级为 WARN；两处比较改为 `list(...)` |
+| 11-30 17:43:30 | `TASK_20261130_239` 启动（`f1@d5a0d42`） | 约 24 min 完成 bootstrap + preflight + 20 iter 冒烟，18:07 进入正式训练 |
+| 11-30 18:55:43 | `TASK_20261130_239` 完成（`taskStatus=5`） | 47 min 42 s 跑完 30k iters，共保存 36 个模型文件（`0000000`–`0029000` + 最终权重） |
 
-**已确认的环境事实**（后续实验不必再查）：镜像驱动 12.2 → `CUDA Graphs disabled`；
-mujoco-warp 4.0.1 + warp 1.17.0 可用；RTX 4090 24 GiB。
-
-**待补**：`TASK_20261130_239` 的冒烟结果、真实 `it/s`、显存峰值、30k 能否在预算内跑完
-（本账号 50 单位 ≈ 8.7 h，pod 启动已消耗约 1 h）。产物下载后放
-`czy/sm_exp/artifacts/exp_sm_f1_1/`。
+**已确认的环境事实**（后续实验不必再查）：镜像驱动 12.2 → `CUDA Graphs disabled`；mujoco-warp 4.0.1 + warp 1.17.0 可用；RTX 4090D 24 GiB；本账号累计消耗约 `3.3 + 6.9 = 10.2` 单位（剩余约 39.8 单位）。

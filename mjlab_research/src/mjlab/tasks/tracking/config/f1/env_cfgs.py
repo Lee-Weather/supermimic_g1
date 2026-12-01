@@ -18,6 +18,8 @@ def weichai_f1_29_flat_tracking_env_cfg(
 ) -> ManagerBasedRlEnvCfg:
   """Create Weichai F1-29 flat terrain tracking configuration."""
   cfg = make_tracking_env_cfg()
+  # F1 使用 18 个凸包网格碰撞体，默认 ls_iterations=20 在多环境接触时偶发溢出告警，放宽至 40
+  cfg.sim.mujoco.ls_iterations = 40
 
   cfg.scene.entities = {"robot": get_f1_robot_cfg()}
 
