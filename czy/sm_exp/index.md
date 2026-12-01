@@ -11,14 +11,15 @@ G1 时代的历史见 `../../archive/g1_supermimic_archive.md`，不在此重写
 | [exp_sm_f1_1](exp_sm_f1.md#exp_sm_f1_1) | 2026-11-30 | F1-29 首次接入：资产/数据/常量就位，跑通 preflight 与 30k 训练 | 已完成待回放 | 待回放验收（`#116` 穿地毒片段致平均存活 235 步） | `TASK_20261130_239`（前一次 `TASK_20261130_217` 失败） | limxeea21ezy989z@maxxspace.com | `f1@d5a0d42` |
 | [exp_sm_f1_2](exp_sm_f1.md#exp_sm_f1_2) | 2026-12-01 | 清洗 97 条纯净行走集 + `ls_iterations=40` + 2048 envs × 50k，解决存活偏短问题 | 失败（训练中途强杀） | 中途 4.67k 已达 `rew=43.39 / epLen=500`（已留 `0004000`） | `TASK_20261201_088` | limxeea21ezy989z@maxxspace.com | `f1@db408ce` |
 | [exp_sm_f1_2.1](exp_sm_f1.md#exp_sm_f1_2_1) | 2026-12-01 | 同 97 条集与 `ls_iterations=40`，回调 `1024 envs × 50k` 防容器强杀（每日志 200 轮存盘） | 已测试 | **达标**（6/6 零摔倒，`err_body 1.7–3.1cm`，人工验收通过） | `TASK_20261201_194`（回放 `TASK_20261201_215`） | limxeea21ezy989z@maxxspace.com | `f1@ae324d3`（回放 `e40aabf`） |
+| [exp_sm_f1_3](exp_sm_f1.md#exp_sm_f1_3) | 2026-12-01 | F1 速度控制多任务（`motion 0.5 / velocity 0.5`，`conservative` 范围，1024 envs × 80k） | 冒烟中 | 待验收 | `TASK_20261201_233` | limxeea46n37enkn@maxxspace.com | `f1@482d830` |
 
 ## 账号与项目
 
 | 项 | 值 |
 |---|---|
 | 平台 | Flux / Gradmotion（`https://internal.limxdynamics.com/dev-api`） |
-| 账号 | `limxeea21ezy989z@maxxspace.com` |
-| 项目 | `PRO_20261127_003`（“G1 ASE HLC”） |
+| 账号 | `limxeea21ezy989z@maxxspace.com`（`exp_sm_f1_1`–`2.1`，余 ~5.2 元）；`limxeea46n37enkn@maxxspace.com`（`exp_sm_f1_3` 起，新满额 50 元） |
+| 项目 | `PRO_20261127_003`（旧账号“G1 ASE HLC”）；`PRO_20261201_032`（新账号“F1 SuperMimic”） |
 | 算力 | `ESKU000001` = 1×4090D 24G / 5.76 单位/h，`gpuNum=1` |
 | 镜像 | `BJX00000093` / `V000136`（Ubuntu 24.04 系，裸机；bootstrap 自建 Python 3.13 venv） |
 | 代码 | `https://github.com/Lee-Weather/supermimic_g1.git`，分支 `f1`；`main` 保持 G1 原样 |
@@ -31,6 +32,8 @@ G1 时代的历史见 `../../archive/g1_supermimic_archive.md`，不在此重写
 | `d5a0d42` | preflight 修正：list/tuple 比较、goal 维度由猜测 700 改为实测 670（降级为 WARN） | 1 文件 |
 | `ab97476` | 更新 F1 `.gitignore`/`.gitattributes`、纳入 `czy/sm_exp/*.md` 与 G1 归档、清理 G1 历史产物 | 78 文件 |
 | `db408ce` | F1 数据集清洗至 97 条、补逐条物理硬门禁、`ls_iterations=40`、回填 `exp_sm_f1_1` 结项 | 58 文件 |
+| `e40aabf` | 归档 `models/f1_walk_50k_20261201/`、增强 `replay_headless.py --clip-indices` 与回放跳过冒烟 | 10 文件 |
+| `482d830` | `exp_sm_f1_2.1` 达标落签（用作 `exp_sm_f1_3` 训练基线） | 2 文件 |
 
 ## 共享说明
 

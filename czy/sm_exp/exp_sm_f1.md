@@ -325,3 +325,66 @@ F1 没有任何可引用的实验数值，本轮只有准备基线：
 | `#87 pause_restart_multiple` | 多轮启停 | 404 | **0** | 0.545 m | 3.5 cm | 2.6 cm | 0.416 rad | 0.361 m/s | 0.81 m | `motion_05_c87_LAFAN_pause_restart_multiple_s3.mp4` |
 
 账号剩余余额约 **5.2 元**（本轮回放仅消耗 ~1.91 元）。
+
+
+---
+
+<a id="exp_sm_f1_3"></a>
+## exp_sm_f1_3 · F1 速度控制多任务（`motion 0.5 / velocity 0.5`，2026-12-01）
+
+**运行状态**：冒烟中（已在新账号提交启动，从零训练）　**技能结论**：待验收　**任务**：`TASK_20261201_233`
+**训练提交**：分支 `f1` @ `482d830`　**账号**：limxeea46n37enkn@maxxspace.com
+
+### 1. 上一轮结论与教训
+
+上一轮 `exp_sm_f1_2.1`（`TASK_20261201_194` + 回放 `TASK_20261201_215`）在 97 条纯净行走集 + `ls_iterations=40` 上已**正式达标**：
+- 50k iters（1024 envs）末 84 轮均值 `Mean reward=48.18`、`epLen=499.81/500`、`err_joint_pos=0.3123 rad`、`anchor_pos/ori=0.001/0.000`、零 `linesearch` 溢出；
+- 6 条代表性动作（直行、长走、180° 掉头、后退、侧移停走、多轮启停）云端闭环回放 **6/6 零摔倒（`resets=0`）**，`err_body=1.7–3.1 cm`，人工审片通过。
+
+教训与经验：
+- `1024 envs` 在 1×4090D 24G 上最稳（`2048 envs` 曾在 `TASK_20261201_088` 触发容器外部强杀）；
+- 旧账号仅剩 ~5.2 元，本轮起切换至备用满额账号 `limxeea46n37enkn@maxxspace.com` 并新建项目 `PRO_20261201_032`（`F1 SuperMimic`）。
+
+### 2. 本轮目标
+
+在已验证达标的 97 条纯净 F1 行走集与物理配置上，**开启 `velocity`（摇杆速度控制）多任务槽位**从零联合训练，回答三个问题（速度跟踪精度与三轴量程待跑完后经云端 `velocity` 回放验收）：
+1. `motion 0.5 / velocity 0.5` 双槽位在 `SuperMimic-GenCoord-F1` 上能否稳定收敛至与纯 motion 相当的回报与满格存活；
+2. `encoders.velocity` 与 `goal_normalizers.velocity` 是否在 `SM_VEL_RANGE=conservative` 下正常学出三轴速度响应；
+3. `1024 envs × 80k`（8,192 万 env-steps）是否全程稳定不触发容器强杀与求解器溢出。
+
+### 3. 修改内容
+
+核查确认 `supermimic/tasks/task_spec.py` 与 `world_model_env.py` 中的 `velocity` 槽位与机器人完全解耦（零 G1 硬编码），且 `SM_VEL_RANGE=conservative` 的速度范围（`vx ∈ [-0.3, 1.1]`, `vy ∈ [-0.2, 0.2]`, `wz ∈ [-2.0, 2.0]`, 噪声 `(0.25, 0.1, 0.4)`）与 F1 97 条纯净集实测机体系速度分布（`vx p5..p99 = -0.28..+1.22`, `vy p5..p95 = -0.29..+0.26`, `wz p5..p95 = -1.35..+1.44`）高度吻合。本轮仅变更运行参数（从零训练）：
+- **修改一：启用双槽位多任务**：`--velocity-mix 0.5`（注入 `SM_MIX_MOTION=0.5`, `SM_MIX_VELOCITY=0.5`），`latent_bc_weight=0.1` 默认开启；
+- **修改二：锁定保守速度范围**：`--vel-range conservative`（避免 `wide` 模式下 ±0.5 侧移噪声淹没真实标签）；
+- **修改三：拉长总步数以适配双槽位**：保持稳健的 `num_envs=1024`，总迭代由 `50k` 增至 **`80k`（8,192 万 env-steps**，两槽位各约 4,096 万步），`--save-interval 4000`（日志每 400 轮保存一次，共 20 个 checkpoint / ~1.5 GB）。
+
+### 4. 修改文件
+
+无新增代码/数据改动；训练提交沿用 `f1@482d830`（与 `db408ce` 相同的 97 条纯净数据集与 `ls_iterations=40`）。
+
+### 5. 训练参数
+
+| 项 | 值 |
+|---|---|
+| `flux taskId` / `taskName` | `TASK_20261201_233` / `f1_supermimic_velocity_clean97_1024x80k` |
+| 账号 / 项目 | `limxeea46n37enkn@maxxspace.com`（满额 50 元） / `PRO_20261201_032`（`F1 SuperMimic`） |
+| `startScript` | `gm-run supermimic_g1/cloud/launch.py --task-id SuperMimic-GenCoord-F1 --num-envs 1024 --iters 80000 --save-interval 4000 --velocity-mix 0.5 --vel-range conservative` |
+| 镜像 / 算力 | `BJX00000093` / `V000136`；`ESKU000001` 1×4090D 24G（5.76 元/h） |
+| 槽位与速度范围 | `slot_mix={motion: 0.5, velocity: 0.5}`；`vx [-0.3, 1.1]`、`vy [-0.2, 0.2]`、`wz [-2.0, 2.0]`、`window=25`、noise `(0.25, 0.1, 0.4)` |
+| 数据与机器人常数 | 同 `exp_sm_f1_2.1`（97 条 / 25.7 min 纯净集，`ls_iterations=40`，`soft_joint_pos_limit_factor=1.0`，关闭自碰撞） |
+
+### 6. 预期与验收
+
+- 完整跑完 `8000/8000`（80k runner iters，状态 `5`），预计耗时 `~25 min bootstrap + ~115 min 训练 ≈ 2.35 h`（约 **13.5 元**，跑完剩 ~36.5 元）；
+- 训练末期：`Mean episode length ≈ 500`、`anchor_pos/ori ≈ 0`、`Mean reward ≥ 44–47`、`Policy/bc_loss` 正常下降收敛；
+- 跑完后下载权重并做云端 **`--replay-task velocity`** 三轴速度阶跃与斜坡回放验收（验证前进、后退、左右侧移、原地转向、零指令站稳），通过后再做 F1 ONNX 导出与部署适配。
+
+### 7. 实验结果
+
+**当前摘要**：`TASK_20261201_233` 已于 `2026-12-01 16:08:35` 创建并启动，预计 ~16:30–16:35 完成 bootstrap 进入正式训练，预计 ~18:30 跑完全程。
+
+| 时间 | 阶段 | 结果 |
+|---|---|---|
+| 12-01 16:07:41 | 新账号创建项目 `PRO_20261201_032` | `limxeea46n37enkn@maxxspace.com` / `F1 SuperMimic` |
+| 12-01 16:08:35 | `TASK_20261201_233` 创建并启动 | `taskStatus=2`（排队/启动中） |
