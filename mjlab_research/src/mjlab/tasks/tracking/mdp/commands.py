@@ -163,6 +163,8 @@ class MotionCommand(CommandTerm):
       disable=not self.device.startswith("cuda"),
     )
     self.time_steps = torch.zeros(self.num_envs, dtype=torch.long, device=self.device)
+    # 回放模式可选强制指定 reset 起始帧（训练时恒为 None，不影响原有采样逻辑）
+    self._forced_start_frame: int | None = None
     # The tracked bodies' reference states at ``time_steps``, without env origins.
     (
       self._body_pos_w,
@@ -437,7 +439,9 @@ class MotionCommand(CommandTerm):
     self.robot.reset(env_ids=env_ids)
 
   def _resample_command(self, env_ids: torch.Tensor):
-    if self.cfg.sampling_mode == "start":
+    if self._forced_start_frame is not None:
+      frames = torch.full_like(env_ids, int(self._forced_start_frame))
+    elif self.cfg.sampling_mode == "start":
       frames = torch.zeros_like(env_ids)
     elif self.cfg.sampling_mode == "uniform":
       frames = self._uniform_sampling(env_ids)

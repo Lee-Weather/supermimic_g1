@@ -456,6 +456,11 @@ def main() -> int:
   ap.add_argument("--task", choices=("motion", "velocity"), default="motion")
   ap.add_argument("--motion-file", default=None)
   ap.add_argument("--clips", type=int, default=1, help="how many motion clips to replay")
+  ap.add_argument(
+    "--clip-indices",
+    default=None,
+    help="逗号分隔的片段索引列表（如 '13,60,28,22,79,87'），按指定 clip 首帧逐条回放",
+  )
   ap.add_argument("--steps", type=int, default=500, help="steps per segment (50 Hz)")
   ap.add_argument("--velocity-script", default="0,0,0")
   ap.add_argument(
@@ -556,17 +561,47 @@ def main() -> int:
     return code
 
   rows: list[dict] = []
+  mcmd_all = env.unwrapped.command_manager.get_term("motion")
   if args.task == "motion":
-    # The env samples clips from the (packed) motion file itself; each segment is a fresh
-    # reset, so several segments cover several clips without reconfiguring the command.
-    segments = [(f"motion_seg{i:02d}", None) for i in range(max(1, args.clips))]
+    if args.clip_indices:
+      # 按用户指定的 clip 索引从各片段首帧开始精确回放，避免 sampling_mode="start" 重复播第 0 条
+      ends_np = mcmd_all.motion.motion_ends.detach().cpu().numpy().tolist()
+      names_list = list(getattr(mcmd_all.motion, "motion_names", []))
+      segments = []
+      for seq_i, tok in enumerate(args.clip_indices.split(",")):
+        tok = tok.strip()
+        if not tok:
+          continue
+        cid = int(tok)
+        c_start = 0 if cid == 0 else int(ends_np[cid - 1])
+        c_end = int(ends_np[cid])
+        c_name = names_list[cid] if cid < len(names_list) else f"clip_{cid:03d}"
+        # 精简文件名片段，保留可读性
+        short = c_name.split("__")[-1]
+        seg_name = f"motion_{seq_i:02d}_c{cid:02d}_{short}"
+        segments.append((seg_name, None, (cid, c_name, c_start, c_end)))
+    else:
+      # The env samples clips from the (packed) motion file itself; each segment is a fresh
+      # reset, so several segments cover several clips without reconfiguring the command.
+      segments = [(f"motion_seg{i:02d}", None, None) for i in range(max(1, args.clips))]
   else:
     segments = [
-      (f"vel_{i:02d}_{cmd[0]:+.2f}_{cmd[1]:+.2f}_{cmd[2]:+.2f}", cmd)
+      (f"vel_{i:02d}_{cmd[0]:+.2f}_{cmd[1]:+.2f}_{cmd[2]:+.2f}", cmd, None)
       for i, cmd in enumerate(parse_velocity_script(args.velocity_script))
     ]
 
-  for name, cmd in segments:
+  for name, cmd, clip_meta in segments:
+    mcmd = env.unwrapped.command_manager.get_term("motion")
+    seg_steps = args.steps
+    clip_label = name
+    if clip_meta is not None:
+      cid, c_name, c_start, c_end = clip_meta
+      mcmd._forced_start_frame = c_start
+      seg_steps = min(args.steps, max(10, c_end - c_start - 2))
+      clip_label = f"#{cid:02d} {c_name}"
+    else:
+      mcmd._forced_start_frame = None
+
     env.reset()
     player.reset_env_supermimic()
     player._gt_history = None
@@ -575,14 +610,68 @@ def main() -> int:
         player.set_raw_goal(player.current_task, idx, value)
       print(f"[replay] segment {name}: cmd={cmd}", flush=True)
 
-    mcmd = env.unwrapped.command_manager.get_term("motion")
     frames, positions = [], []
-    for step in range(args.steps):
-      _, _ = player._step_once()
+    err_apos_list, err_bpos_list, err_jpos_list, z_list = [], [], [], []
+    resets = 0
+    for step in range(seg_steps):
+      obs_prev = env.get_observations()
+      curr_gt_states, curr_goals = obs_prev["full_state"], obs_prev["goal"]
+      if player.curr_wm_aux is None:
+        player.curr_wm_aux = player.representation.extract_aux_state(curr_gt_states)
+        player.curr_pred_rep_state = player.representation.represent(curr_gt_states)
+        player.sim_ctx = player.sim_context.read(env.unwrapped)
+        player._gt_history = None
+      if player.last_actions is None:
+        player.last_actions = torch.zeros(
+          (curr_gt_states.shape[0], player.dynamics.num_actions),
+          device=curr_gt_states.device,
+        )
+      gt_aux = player.representation.extract_aux_state(curr_gt_states)
+      actor_goal = player._build_actor_goal(curr_goals, gt_aux)
+      gt_rep_state = player.representation.represent(curr_gt_states)
+      proprio = player.representation.actor_obs_mode == "proprio"
+      sensor = player.representation.compute_actor_sensor(
+        gt_rep_state,
+        player.sim_ctx,
+        sim_actor_obs=obs_prev["actor"] if proprio else None,
+      )
+      player._gt_history = player._advance_history(player._gt_history, sensor)
+      actor_obs = build_actor_obs_td({player.current_task: actor_goal}, player._gt_history)
+      actions = player.policy(actor_obs)
+
+      _, _, dones, _ = env.step(actions)
+      player.last_actions = actions.clone().detach()
+
+      # 采集本步实时跟踪指标
+      e_ap = float(mcmd.metrics["error_anchor_pos"][0].detach().cpu())
+      e_bp = float(mcmd.metrics["error_body_pos"][0].detach().cpu())
+      e_jp = float(mcmd.metrics["error_joint_pos"][0].detach().cpu())
+      rz = float(mcmd.robot_anchor_pos_w[0, 2].detach().cpu())
+      err_apos_list.append(e_ap)
+      err_bpos_list.append(e_bp)
+      err_jpos_list.append(e_jp)
+      z_list.append(rz)
+      positions.append(mcmd.robot_anchor_pos_w[0, :2].detach().cpu().numpy())
+
+      if bool(torch.any(dones)):
+        resets += 1
+        player.reset_env_supermimic()
+        player._gt_history = None
+
       frame = _render(env)
       if frame is not None:
+        if args.overlay and clip_meta is not None:
+          frame = _draw_overlay(
+            frame.copy(),
+            [
+              f"{clip_label}",
+              f"t={step * 0.02:5.2f}s/{seg_steps * 0.02:.1f}s  z={rz:.2f}m  resets={resets}",
+              f"err_anc={e_ap:.3f}m  err_body={e_bp:.3f}m  err_j={e_jp:.2f}rad",
+            ],
+            scale=1,
+          )
         frames.append(frame)
-      positions.append(mcmd.robot_anchor_pos_w[0, :2].detach().cpu().numpy())
+
     video = out_dir / f"{name}.mp4"
     if frames:
       mediapy.write_video(str(video), frames, fps=50)
@@ -604,23 +693,41 @@ def main() -> int:
       duration = (len(arr) - 1) * 0.02  # 50 Hz control
       mean_speed = float(deltas.sum() / duration)
       displacement = float(np.linalg.norm(arr[-1] - arr[0]))
-    cmd_txt = "motion" if cmd is None else f"{cmd[0]:+.2f},{cmd[1]:+.2f},{cmd[2]:+.2f}"
+    cmd_txt = clip_label if cmd is None else f"{cmd[0]:+.2f},{cmd[1]:+.2f},{cmd[2]:+.2f}"
+    m_ap = float(np.mean(err_apos_list)) if err_apos_list else 0.0
+    m_bp = float(np.mean(err_bpos_list)) if err_bpos_list else 0.0
+    m_jp = float(np.mean(err_jpos_list)) if err_jpos_list else 0.0
+    min_z = float(np.min(z_list)) if z_list else 0.0
     print(
-      f"[replay] {name}: cmd={cmd_txt} mean_speed={mean_speed:.3f} m/s "
-      f"displacement={displacement:.2f} m",
+      f"[replay] {name}: steps={seg_steps} resets={resets} min_z={min_z:.3f}m "
+      f"err_anc={m_ap:.3f}m err_body={m_bp:.3f}m err_j={m_jp:.3f}rad "
+      f"mean_speed={mean_speed:.3f}m/s disp={displacement:.2f}m",
       flush=True,
     )
-    rows.append({"segment": name, "cmd": cmd_txt, "steps": args.steps,
-                 "frames": len(frames),
-                 "mean_speed_mps": f"{mean_speed:.3f}",
-                 "displacement_m": f"{displacement:.2f}",
-                 "video": video.name if frames else ""})
+    rows.append({
+      "segment": name,
+      "cmd": cmd_txt,
+      "steps": seg_steps,
+      "frames": len(frames),
+      "resets": resets,
+      "min_z_m": f"{min_z:.3f}",
+      "err_anchor_m": f"{m_ap:.4f}",
+      "err_body_m": f"{m_bp:.4f}",
+      "err_joint_rad": f"{m_jp:.4f}",
+      "mean_speed_mps": f"{mean_speed:.3f}",
+      "displacement_m": f"{displacement:.2f}",
+      "video": video.name if frames else "",
+    })
 
-  with (out_dir / "replay_summary.csv").open("w", newline="", encoding="utf-8") as fh:
+  summary_csv = out_dir / "replay_summary.csv"
+  with summary_csv.open("w", newline="", encoding="utf-8") as fh:
     w = csv.DictWriter(fh, fieldnames=list(rows[0])) if rows else None
     if w:
       w.writeheader()
       w.writerows(rows)
+  if summary_csv.exists():
+    # 镜像为 .pt 确保平台文件监听器自动回传诊断汇总表
+    shutil.copy2(summary_csv, out_dir / "replay_summary_csv.pt")
   print(f"[replay] done -> {out_dir}", flush=True)
   if args.flush_sleep > 0:
     import time

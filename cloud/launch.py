@@ -155,6 +155,8 @@ def main() -> int:
     # Bootstrap's own 20-iteration smoke should exercise the robot we are about to
     # train, not always G1: a broken F1 asset then fails in ~1 min, not 10.
     os.environ["SMOKE_TASK"] = args.task_id
+    if args.replay:
+      os.environ["SKIP_SMOKE"] = "1"
     code = run(["bash", str(BOOTSTRAP)])
     if code != 0:
       print(f"[launch] bootstrap failed with {code}", flush=True)

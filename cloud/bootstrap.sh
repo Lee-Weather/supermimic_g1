@@ -169,28 +169,32 @@ for dataset in walk_only f1_umr; do
   fi
 done
 
-say "=== 7. preflight + smoke: 20 iterations, 64 envs ==="
-cd "$ROOT"
-# The smoke runs whichever robot the caller is about to train: cloud/launch.py
-# exports SMOKE_TASK, so an F1 launch fails here (cheaply) instead of 10 minutes
-# into the real run.
-SMOKE_TASK="${SMOKE_TASK:-SuperMimic-GenCoord-G1}"
-case "$SMOKE_TASK" in
-  *F1*) SMOKE_DATA="$ROOT/datasets/f1_umr/packed" ;;
-  *)    SMOKE_DATA="$ROOT/datasets/walk_only/packed" ;;
-esac
-say "  task=$SMOKE_TASK data=$SMOKE_DATA"
-if [ "$SMOKE_TASK" = "SuperMimic-GenCoord-F1" ]; then
-  "$VENV/bin/python" -u "$ROOT/tools/preflight_f1.py" --motion-file "$SMOKE_DATA" \
-    || { echo "[FATAL] F1 preflight failed"; exit 1; }
+if [ "${SKIP_SMOKE:-0}" = "1" ]; then
+  say "=== 7. SKIP_SMOKE=1 -> skip preflight/20-iter smoke (replay mode) ==="
+else
+  say "=== 7. preflight + smoke: 20 iterations, 64 envs ==="
+  cd "$ROOT"
+  # The smoke runs whichever robot the caller is about to train: cloud/launch.py
+  # exports SMOKE_TASK, so an F1 launch fails here (cheaply) instead of 10 minutes
+  # into the real run.
+  SMOKE_TASK="${SMOKE_TASK:-SuperMimic-GenCoord-G1}"
+  case "$SMOKE_TASK" in
+    *F1*) SMOKE_DATA="$ROOT/datasets/f1_umr/packed" ;;
+    *)    SMOKE_DATA="$ROOT/datasets/walk_only/packed" ;;
+  esac
+  say "  task=$SMOKE_TASK data=$SMOKE_DATA"
+  if [ "$SMOKE_TASK" = "SuperMimic-GenCoord-F1" ]; then
+    "$VENV/bin/python" -u "$ROOT/tools/preflight_f1.py" --motion-file "$SMOKE_DATA" \
+      || { echo "[FATAL] F1 preflight failed"; exit 1; }
+  fi
+  # tyro bool flags need an explicit value: `--runner.headless True`, not `--runner.headless`.
+  "$VENV/bin/python" -u supermimic/src/supermimic/scripts/train.py "$SMOKE_TASK" \
+    --num-envs 64 \
+    --motion-file "$SMOKE_DATA" \
+    --runner.max-iterations 20 \
+    --runner.headless True \
+    || { echo "[FATAL] smoke training failed"; exit 1; }
 fi
-# tyro bool flags need an explicit value: `--runner.headless True`, not `--runner.headless`.
-"$VENV/bin/python" -u supermimic/src/supermimic/scripts/train.py "$SMOKE_TASK" \
-  --num-envs 64 \
-  --motion-file "$SMOKE_DATA" \
-  --runner.max-iterations 20 \
-  --runner.headless True \
-  || { echo "[FATAL] smoke training failed"; exit 1; }
 
 say "=== bootstrap OK ==="
 nvidia-smi --query-gpu=memory.used,memory.total,utilization.gpu --format=csv
