@@ -2,9 +2,9 @@
   "schema": "mjlab MotionLoader NPZ (Unitree G1 29-DoF, 50 Hz, wxyz quaternions)",
   "datasets_root": "E:\\G1\\G1_supermimic\\datasets",
   "summary": {
-    "clip_count": 209,
-    "total_seconds": 19787.72,
-    "total_minutes": 329.8,
+    "clip_count": 236,
+    "total_seconds": 18855.4,
+    "total_minutes": 314.26,
     "problems": 0
   },
   "groups": {
@@ -1459,9 +1459,9 @@
     },
     "walk_only": {
       "clip_dir": "E:\\G1\\G1_supermimic\\datasets\\walk_only\\npz",
-      "clip_count": 63,
-      "total_frames": 111692,
-      "total_seconds": 2233.84,
+      "clip_count": 90,
+      "total_frames": 65076,
+      "total_seconds": 1301.52,
       "clips": [
         {
           "file": "120_19_stageii_g1.npz",
@@ -1507,40 +1507,8 @@
           "file": "38_04_stageii_g1.npz",
           "frames": 3596,
           "seconds": 71.92,
-          "bytes": 947452,
-          "sha256": "b897b41b1a8f4568d2ec377606317ac8cc5c135c095c50da10065661100a7abf",
-          "ok": true
-        },
-        {
-          "file": "41_09_stageii_g1.npz",
-          "frames": 3216,
-          "seconds": 64.32,
-          "bytes": 854897,
-          "sha256": "7859fdede60d49e7067a1e295150e7804fea67b31a23e2cecc764b7db643dac4",
-          "ok": true
-        },
-        {
-          "file": "56_05_stageii_g1.npz",
-          "frames": 3066,
-          "seconds": 61.32,
-          "bytes": 803189,
-          "sha256": "d608e05d2e59a366e368a911a8138e1838c1a5b0ca38854312391b5558987f06",
-          "ok": true
-        },
-        {
-          "file": "56_07_stageii_g1.npz",
-          "frames": 3925,
-          "seconds": 78.5,
-          "bytes": 1036337,
-          "sha256": "8c9811677ab0206d005368884c4c3cb85d7ba82a0a02878cc5499b2bdc199339",
-          "ok": true
-        },
-        {
-          "file": "86_10_stageii_g1.npz",
-          "frames": 3160,
-          "seconds": 63.2,
-          "bytes": 828255,
-          "sha256": "99fdce5f6636e79b66a850557278ee1b4aa762f01ad569086ee8737503c038ce",
+          "bytes": 947743,
+          "sha256": "03ec04251dc945b6500e16b22885185d7ef733168fd9a592846df58969071306",
           "ok": true
         },
         {
@@ -1560,19 +1528,187 @@
           "ok": true
         },
         {
-          "file": "Female1_A14_stand_to_skip_g1_29.npz",
-          "frames": 258,
-          "seconds": 5.16,
-          "bytes": 69638,
-          "sha256": "8f6bf4eb5d147cad1fcf1ce7b44bdb19e60786ac1558b2dd307e5ebe1fb6d0f6",
+          "file": "CMU_111_26_side_left_g1.npz",
+          "frames": 100,
+          "seconds": 2.0,
+          "bytes": 28409,
+          "sha256": "1ede4e94dbb71af0209e5717de65e43cf77995c91cf61a4c915bc3863ebc3b2c",
           "ok": true
         },
         {
-          "file": "Female1_A15_skip_to_stand_g1_29.npz",
-          "frames": 213,
-          "seconds": 4.26,
-          "bytes": 57747,
-          "sha256": "31fbed26a7c65c5c8be2d65e24e01b7efb4cf1cfd6486f28054d1c080db29b7c",
+          "file": "CMU_111_26_side_right_g1.npz",
+          "frames": 103,
+          "seconds": 2.06,
+          "bytes": 29134,
+          "sha256": "02f1a62639e6ee313fe36454daa74dc309288af96212e2aac691f631b211ee89",
+          "ok": true
+        },
+        {
+          "file": "CMU_12_04_pivot_left_reserve_g1.npz",
+          "frames": 140,
+          "seconds": 2.8,
+          "bytes": 37676,
+          "sha256": "c83a86c86c5fae2d93a3b27a7f49bfeae578db884eff10266a79a74bb0b5d1cd",
+          "ok": true
+        },
+        {
+          "file": "CMU_12_04_slow_side_left_g1.npz",
+          "frames": 148,
+          "seconds": 2.96,
+          "bytes": 40790,
+          "sha256": "ff482aaf276525bc4118153c2f58c011325127582ee66656317eaf3de2f7581f",
+          "ok": true
+        },
+        {
+          "file": "CMU_12_04_slow_side_right_g1.npz",
+          "frames": 128,
+          "seconds": 2.56,
+          "bytes": 35031,
+          "sha256": "95a059af97b47516c4a8a5ec750b8bbf5ee9272d1fcac1fb9a5db6525fa945d5",
+          "ok": true
+        },
+        {
+          "file": "CMU_35_27_side_left_g1.npz",
+          "frames": 100,
+          "seconds": 2.0,
+          "bytes": 28404,
+          "sha256": "02098466687b3ea56c4212d6993f19aa075ae3b729baed4a65c6698e0fad4ae3",
+          "ok": true
+        },
+        {
+          "file": "CMU_35_27_side_right_g1.npz",
+          "frames": 103,
+          "seconds": 2.06,
+          "bytes": 29194,
+          "sha256": "04e1ac1bef68661ccd2674e488a745c90c330f23a10aaf49d379dbf4f4d437ad",
+          "ok": true
+        },
+        {
+          "file": "CMU_40_02_arc_left_g1.npz",
+          "frames": 120,
+          "seconds": 2.4,
+          "bytes": 33830,
+          "sha256": "310ead26579a911faf314726ef71f350d995b6c57fc9ff5cb46e4761f7b03092",
+          "ok": true
+        },
+        {
+          "file": "CMU_40_02_arc_right_g1.npz",
+          "frames": 119,
+          "seconds": 2.38,
+          "bytes": 33509,
+          "sha256": "43a53f0974ff19f7700e1359c25996f38da87cd6e6fa49aafe0447dcb6c3162e",
+          "ok": true
+        },
+        {
+          "file": "CMU_41_02_arc_left_g1.npz",
+          "frames": 118,
+          "seconds": 2.36,
+          "bytes": 33216,
+          "sha256": "414fbc75fb2723b6a8b42a8f2912eb3bb7152f37c1b2eaea4273f50bf48e68cc",
+          "ok": true
+        },
+        {
+          "file": "CMU_41_02_arc_right_g1.npz",
+          "frames": 118,
+          "seconds": 2.36,
+          "bytes": 33202,
+          "sha256": "e9c647253066ffa9a5198c5d15fe9d226738841b847cfe8cb95ab8ad929eff9a",
+          "ok": true
+        },
+        {
+          "file": "CMU_41_03_sidestep_right_g1.npz",
+          "frames": 122,
+          "seconds": 2.44,
+          "bytes": 34252,
+          "sha256": "84402653b937dce355f9e6b24e086c8db000f8fad8815043314bfbb3fe44a711",
+          "ok": true
+        },
+        {
+          "file": "CMU_69_16_pivot_g1.npz",
+          "frames": 470,
+          "seconds": 9.4,
+          "bytes": 124074,
+          "sha256": "80034f4f804649e4eeeba4e97b9399b679e3e43092b236752b2dc1b66a762072",
+          "ok": true
+        },
+        {
+          "file": "CMU_69_17_pivot_g1.npz",
+          "frames": 416,
+          "seconds": 8.32,
+          "bytes": 110602,
+          "sha256": "c3c0a15a928a0de50da31e7e979201c0e32c3b8c0ee4caacca626cec4053574b",
+          "ok": true
+        },
+        {
+          "file": "CMU_69_18_pivot_g1.npz",
+          "frames": 439,
+          "seconds": 8.78,
+          "bytes": 116433,
+          "sha256": "c14f889803910f8e3d6e86b41489f4f43d8ca5276ac59e1b0d43b7c841dc017c",
+          "ok": true
+        },
+        {
+          "file": "CMU_69_19_pivot_g1.npz",
+          "frames": 466,
+          "seconds": 9.32,
+          "bytes": 123585,
+          "sha256": "2eccc181665823ef7e074bb52f0f2535a1f0a296608f16698d3ca623cf217dc5",
+          "ok": true
+        },
+        {
+          "file": "CMU_76_10_pivot_right_g1.npz",
+          "frames": 108,
+          "seconds": 2.16,
+          "bytes": 30331,
+          "sha256": "35833a01300e75dbb74b8f32b57580ca11ed884a52d54246cca5257941ea4cb6",
+          "ok": true
+        },
+        {
+          "file": "CMU_82_08_g1.npz",
+          "frames": 708,
+          "seconds": 14.16,
+          "bytes": 183251,
+          "sha256": "29a0d65dd2c5072eb4ca2d851dcae925c39a876497c35b6ff0fb297dcd1b3dc8",
+          "ok": true
+        },
+        {
+          "file": "CMU_82_14_g1.npz",
+          "frames": 378,
+          "seconds": 7.56,
+          "bytes": 101984,
+          "sha256": "c1d69c60baccb7cd03ded40d1cf926734028fe945fb235ba736a36d376ebbd3c",
+          "ok": true
+        },
+        {
+          "file": "CMU_91_10_g1.npz",
+          "frames": 400,
+          "seconds": 8.0,
+          "bytes": 105982,
+          "sha256": "04affd8d1054b8c4e1e978b72c45d5fe4c450d88e5c3dc944f82ce26c10df77f",
+          "ok": true
+        },
+        {
+          "file": "CMU_91_27_a_g1.npz",
+          "frames": 204,
+          "seconds": 4.08,
+          "bytes": 55585,
+          "sha256": "1ee3b5aa385a36204c3a0782fd3d1fcc1dbc4da3f17799b2be6495a96bba3e24",
+          "ok": true
+        },
+        {
+          "file": "CMU_91_27_b_g1.npz",
+          "frames": 184,
+          "seconds": 3.68,
+          "bytes": 50124,
+          "sha256": "c42a9152ab981e8d6bd078d0712558eaa47baf180a2eac429812fad34e99f4d5",
+          "ok": true
+        },
+        {
+          "file": "Female1_A2_sway_t2_g1.npz",
+          "frames": 798,
+          "seconds": 15.96,
+          "bytes": 204593,
+          "sha256": "88cbf9cdfc8b975429ffa72267ad00ebcadb696ea8cf2d180c535028406310da",
           "ok": true
         },
         {
@@ -1696,75 +1832,115 @@
           "ok": true
         },
         {
-          "file": "HDM_bk_01-01_01_120_stageii_g1.npz",
-          "frames": 4285,
-          "seconds": 85.7,
-          "bytes": 1119371,
-          "sha256": "dcb327e1718d0aba4deed746236292a6dc9c55d697fc3d5830ccb51058cee6fc",
+          "file": "HDM05_back_01_g1.npz",
+          "frames": 225,
+          "seconds": 4.5,
+          "bytes": 60615,
+          "sha256": "abeecef1b4d417bca3940d15b30713f7485247ce9ed97921458a07d1e5c6ae08",
           "ok": true
         },
         {
-          "file": "HDM_bk_01-01_02_120_stageii_g1.npz",
-          "frames": 3645,
-          "seconds": 72.9,
-          "bytes": 954751,
-          "sha256": "d573e1e86ca535cc037dc5a692ff5d365a6a5237518fbb8be83760f80b1c088b",
+          "file": "HDM05_back_02_g1.npz",
+          "frames": 225,
+          "seconds": 4.5,
+          "bytes": 61443,
+          "sha256": "b4469517f6c74892d2d1480dad1636ecd3b2bc5bec7e54f8212cdd643822bd61",
           "ok": true
         },
         {
-          "file": "HDM_bk_01-01_03_120_stageii_g1.npz",
-          "frames": 3737,
-          "seconds": 74.74,
-          "bytes": 978182,
-          "sha256": "77b8fd294d0bf72f9f1938ad42139a2755a4e08b6ba5ae8fbc2f3c9ea186d6e5",
+          "file": "HDM05_bk01_sidestep_pause_switch_g1.npz",
+          "frames": 376,
+          "seconds": 7.52,
+          "bytes": 99679,
+          "sha256": "4d9052ad1d2cffc8a5603baf0e9de8d403c037b622919260c8086f3eeca4b9cb",
           "ok": true
         },
         {
-          "file": "HDM_bk_02-02_01_120_stageii_g1.npz",
-          "frames": 2783,
-          "seconds": 55.66,
-          "bytes": 731401,
-          "sha256": "e43a18684a8be5484a2acb732ee0a91c030f72e9b63847689aa904083d994b26",
+          "file": "HDM05_bk02_slow_back_g1.npz",
+          "frames": 127,
+          "seconds": 2.54,
+          "bytes": 34967,
+          "sha256": "14f807a450b74a75c35ab458111e46a72c0b3b2a8813562d4d78afbd0473cb51",
           "ok": true
         },
         {
-          "file": "HDM_bk_02-02_02_120_stageii_g1.npz",
-          "frames": 2956,
-          "seconds": 59.12,
-          "bytes": 776286,
-          "sha256": "bc79b9f63f07a7ac84497ee3d17f891e3d0848c6c5e6d4fbc851c3b6c0f222fb",
+          "file": "HDM05_bk02_slow_forward_g1.npz",
+          "frames": 130,
+          "seconds": 2.6,
+          "bytes": 36132,
+          "sha256": "8b1668189f8c8783534fd04ac2093389fdf1761f40c041cffce6b215fd779f3a",
           "ok": true
         },
         {
-          "file": "HDM_dg_01-01_01_120_stageii_g1.npz",
-          "frames": 3143,
-          "seconds": 62.86,
-          "bytes": 820823,
-          "sha256": "953117b0085e765856e93f7a6bf5de3c4dde536b5d427197595d02733d61f62f",
+          "file": "HDM05_left_01_g1.npz",
+          "frames": 225,
+          "seconds": 4.5,
+          "bytes": 61179,
+          "sha256": "401b4236674e64bb358a53225bf14d374fc868f9af199780e85fd74068de88d9",
           "ok": true
         },
         {
-          "file": "HDM_dg_01-01_02_120_stageii_g1.npz",
-          "frames": 3192,
-          "seconds": 63.84,
-          "bytes": 833885,
-          "sha256": "9d1b3ecf1c2250b3ef19b718f9e7973c21eab385cd3a546ad3776d167aa3ebe8",
+          "file": "HDM05_left_02_g1.npz",
+          "frames": 225,
+          "seconds": 4.5,
+          "bytes": 61346,
+          "sha256": "bb36c88acd08e790a8c152b19b29624918df4114da0526df9578d29e348ec0f7",
           "ok": true
         },
         {
-          "file": "HDM_dg_01-01_03_120_stageii_g1.npz",
-          "frames": 3203,
-          "seconds": 64.06,
-          "bytes": 834833,
-          "sha256": "17df8e871c55df93cb256944b5039ab4804ec9ca53b96492a14cfdc38a77507f",
+          "file": "HDM05_mm02_diagonal_right_g1.npz",
+          "frames": 130,
+          "seconds": 2.6,
+          "bytes": 36356,
+          "sha256": "0b705ec3af3f3cd46cd8f68c0597086444133cf51fcdc160f11633c2a3b7f8b8",
+          "ok": true
+        },
+        {
+          "file": "HDM05_right_01_g1.npz",
+          "frames": 225,
+          "seconds": 4.5,
+          "bytes": 61347,
+          "sha256": "c6d60e2310bfabbf9faf3f5ba5ae5f8d1f51514066f0096eeea7963030431514",
+          "ok": true
+        },
+        {
+          "file": "HDM05_right_02_g1.npz",
+          "frames": 225,
+          "seconds": 4.5,
+          "bytes": 60534,
+          "sha256": "f8720558ac070866f8527096ea315ab211d1d38926234da68e6faa4600bb915c",
+          "ok": true
+        },
+        {
+          "file": "HDM05_tr01_pivot_left_g1.npz",
+          "frames": 118,
+          "seconds": 2.36,
+          "bytes": 32824,
+          "sha256": "a68d585ea53a2bf7f1f12962a81c542912cd6e309b9a8e2b1f2e88524c3ae9fa",
+          "ok": true
+        },
+        {
+          "file": "HDM05_tr01_sidestep_pause_switch_g1.npz",
+          "frames": 404,
+          "seconds": 8.08,
+          "bytes": 106326,
+          "sha256": "1c2d474e0892f5e529dd05155eeedb37b14231d4e1c6605adef93c7a04f5fa49",
+          "ok": true
+        },
+        {
+          "file": "HDM05_tr03_diagonal_left_g1.npz",
+          "frames": 130,
+          "seconds": 2.6,
+          "bytes": 36350,
+          "sha256": "805ceed6dea1596c4af98e2585e6d82a8eb6ad06f231da0bf280a0a2fd520ea8",
           "ok": true
         },
         {
           "file": "HDM_dg_01-03_02_120_stageii_g1.npz",
           "frames": 1581,
           "seconds": 31.62,
-          "bytes": 409837,
-          "sha256": "b128b69a0343fc2aeec2fd82f4da6d0c399b6626850b759ff33445fadfcc6dbc",
+          "bytes": 412028,
+          "sha256": "c966f45bae6888eb3c69eb7a822270056e39ac24ba83c447a1388b5a3068871a",
           "ok": true
         },
         {
@@ -1784,22 +1960,6 @@
           "ok": true
         },
         {
-          "file": "HDM_mm_01-01_01_120_stageii_g1.npz",
-          "frames": 3484,
-          "seconds": 69.68,
-          "bytes": 912205,
-          "sha256": "6c72e50e18f7202963bf898c2423a5cd90a3ff5c3b371c3d18400ad44d377a0f",
-          "ok": true
-        },
-        {
-          "file": "HDM_mm_01-01_02_120_stageii_g1.npz",
-          "frames": 3440,
-          "seconds": 68.8,
-          "bytes": 904525,
-          "sha256": "fc897bad6a0da73d657596ca9b96762704460fec025e3e1fe3f4604a871da0b3",
-          "ok": true
-        },
-        {
           "file": "HDM_mm_01-03_01_120_stageii_g1.npz",
           "frames": 1637,
           "seconds": 32.74,
@@ -1816,30 +1976,6 @@
           "ok": true
         },
         {
-          "file": "HDM_mm_02-02_02_120_stageii_g1.npz",
-          "frames": 3542,
-          "seconds": 70.84,
-          "bytes": 932108,
-          "sha256": "3546a111c45426de0474f55b3ed3635be2033c6d8eec4cd00ea5dc1d745c9033",
-          "ok": true
-        },
-        {
-          "file": "HDM_mm_02-02_03_120_stageii_g1.npz",
-          "frames": 1765,
-          "seconds": 35.3,
-          "bytes": 465560,
-          "sha256": "506c8c77c8babbe38b7920b97d2b2c2d32c98088bdd9a4363c72fa14b139cc9d",
-          "ok": true
-        },
-        {
-          "file": "HDM_tr_01-01_01_120_stageii_g1.npz",
-          "frames": 3705,
-          "seconds": 74.1,
-          "bytes": 969290,
-          "sha256": "e05d4d1c8663f8eed951b2c600e6b383b98958eed812be6d6bb5dfa26b3d82c4",
-          "ok": true
-        },
-        {
           "file": "HDM_tr_03-01_01_120_stageii_g1.npz",
           "frames": 3941,
           "seconds": 78.82,
@@ -1848,11 +1984,75 @@
           "ok": true
         },
         {
-          "file": "HDM_tr_05-03_04_120_stageii_g1.npz",
-          "frames": 2689,
-          "seconds": 53.78,
-          "bytes": 702200,
-          "sha256": "2f5d59341da4fdf79356faf131621144f5a885119cf3a391a716bb2aaa932046",
+          "file": "LAFAN_slow_arc_right_s1_g1.npz",
+          "frames": 250,
+          "seconds": 5.0,
+          "bytes": 67875,
+          "sha256": "456ab0f4da374665e0b5eeeaed2735d5c303f3be20f9f8a5ce6e854468b90061",
+          "ok": true
+        },
+        {
+          "file": "LAFAN_slow_walk1_s1_g1.npz",
+          "frames": 499,
+          "seconds": 9.98,
+          "bytes": 133432,
+          "sha256": "eb2844686823b54c82ec3ae38db65bee8594ecf2c257a769ab7311c62dd2e25c",
+          "ok": true
+        },
+        {
+          "file": "LAFAN_slow_walk1_s2_g1.npz",
+          "frames": 399,
+          "seconds": 7.98,
+          "bytes": 107065,
+          "sha256": "315d0c61d4a3a69e999b89bc53f0d9de2f04bc9e846358ae27ac03e8cf1df118",
+          "ok": true
+        },
+        {
+          "file": "LAFAN_walk_s1_g1.npz",
+          "frames": 399,
+          "seconds": 7.98,
+          "bytes": 107201,
+          "sha256": "a48b17a5d49219525963acf522ea0b4d94bb52fc06c291db617a4568de49d04e",
+          "ok": true
+        },
+        {
+          "file": "Male1_A2_sway_g1.npz",
+          "frames": 452,
+          "seconds": 9.04,
+          "bytes": 116462,
+          "sha256": "2fbdbaa0c609fd2d18c055622c6d49946b360bd5b5eaa315382efb32f07cbd8e",
+          "ok": true
+        },
+        {
+          "file": "Male1_A2_sway_t2_g1.npz",
+          "frames": 468,
+          "seconds": 9.36,
+          "bytes": 120164,
+          "sha256": "21622c866e658d6dffc308b5ccb55f5321b3650b34802c48a389803d365a05f8",
+          "ok": true
+        },
+        {
+          "file": "Male1_A2_sway_t3_g1.npz",
+          "frames": 486,
+          "seconds": 9.72,
+          "bytes": 125901,
+          "sha256": "cc574b5ef082c1106a7b15ed18b922a68f0e7541c52bf1db1a085cc985964166",
+          "ok": true
+        },
+        {
+          "file": "Male1_B22_side_left_g1.npz",
+          "frames": 231,
+          "seconds": 4.62,
+          "bytes": 61355,
+          "sha256": "24f46199a4de4cd5126cc52f449adcc1f5860ba24eb3e0f862a6a3caaa9279c7",
+          "ok": true
+        },
+        {
+          "file": "Male1_B23_side_right_g1.npz",
+          "frames": 179,
+          "seconds": 3.58,
+          "bytes": 48070,
+          "sha256": "801c7965f8662dae8474deb42724c285c0913e585dc5c7abebd6345fd295da42",
           "ok": true
         },
         {
@@ -1896,6 +2096,14 @@
           "ok": true
         },
         {
+          "file": "Male2_A2_sway_g1.npz",
+          "frames": 533,
+          "seconds": 10.66,
+          "bytes": 136148,
+          "sha256": "cb75f44de95a02646d281e443ccbc4e314d306374dbe82ea1184c0f198e23d5d",
+          "ok": true
+        },
+        {
           "file": "Male2_B10_turn_left_45_g1_29.npz",
           "frames": 299,
           "seconds": 5.98,
@@ -1905,10 +2113,10 @@
         },
         {
           "file": "Male2_B11_turn_left_135_g1_29.npz",
-          "frames": 325,
-          "seconds": 6.5,
-          "bytes": 88017,
-          "sha256": "84ed40df6e2aec813154c5912cf6add1c7f6b9db09fcbaaf7d7d286f03973101",
+          "frames": 320,
+          "seconds": 6.4,
+          "bytes": 86693,
+          "sha256": "edfb3eaa4bf50d20ca42e149b3090e3994f13d352ce6cb6ffc09b1fce3ccfb8b",
           "ok": true
         },
         {
@@ -1944,6 +2152,22 @@
           "ok": true
         },
         {
+          "file": "Male2_B22_side_left_g1.npz",
+          "frames": 123,
+          "seconds": 2.46,
+          "bytes": 34280,
+          "sha256": "ce3003caa7bb19147de370c8a43579e1ce5a9c923e299d9496e04e2062a25319",
+          "ok": true
+        },
+        {
+          "file": "Male2_B23_side_right_g1.npz",
+          "frames": 150,
+          "seconds": 3.0,
+          "bytes": 40908,
+          "sha256": "0360545e126234116cb3d38f520d4cd821a2cfd12f121af12e1a641c8eff5345",
+          "ok": true
+        },
+        {
           "file": "Male2_B4_stand_to_walk_backwards_g1_29.npz",
           "frames": 230,
           "seconds": 4.6,
@@ -1958,46 +2182,38 @@
           "bytes": 68605,
           "sha256": "3856cd4e81d1972dcf9c5ef8b025f528df661511bd6464db64d33cb107505804",
           "ok": true
-        },
-        {
-          "file": "S007_qk_walk1_g1_29.npz",
-          "frames": 128,
-          "seconds": 2.56,
-          "bytes": 35295,
-          "sha256": "691e2bb6098a03b064ce816ade86bfbc02cf51a7fbe0865cb14d44d0ad8f8fd1",
-          "ok": true
         }
       ],
       "problems": []
     },
     "walk_only_packed": {
       "packed_dir": "E:\\G1\\G1_supermimic\\datasets\\walk_only\\packed",
-      "clip_count": 63,
-      "total_frames": 111692,
-      "total_seconds": 2233.84,
+      "clip_count": 90,
+      "total_frames": 65076,
+      "total_seconds": 1301.52,
       "fields": {
         "joint_pos": [
-          111692,
+          65076,
           29
         ],
         "joint_vel": [
-          111692,
+          65076,
           29
         ],
         "root_pos_w": [
-          111692,
+          65076,
           3
         ],
         "root_quat_w": [
-          111692,
+          65076,
           4
         ],
         "root_lin_vel_w": [
-          111692,
+          65076,
           3
         ],
         "root_ang_vel_w": [
-          111692,
+          65076,
           3
         ]
       },
@@ -2008,14 +2224,31 @@
         "15_14_stageii_g1",
         "35_27_stageii_g1",
         "38_04_stageii_g1",
-        "41_09_stageii_g1",
-        "56_05_stageii_g1",
-        "56_07_stageii_g1",
-        "86_10_stageii_g1",
         "A1_stand_g1_29",
         "A2_sway_g1_29",
-        "Female1_A14_stand_to_skip_g1_29",
-        "Female1_A15_skip_to_stand_g1_29",
+        "CMU_111_26_side_left_g1",
+        "CMU_111_26_side_right_g1",
+        "CMU_12_04_pivot_left_reserve_g1",
+        "CMU_12_04_slow_side_left_g1",
+        "CMU_12_04_slow_side_right_g1",
+        "CMU_35_27_side_left_g1",
+        "CMU_35_27_side_right_g1",
+        "CMU_40_02_arc_left_g1",
+        "CMU_40_02_arc_right_g1",
+        "CMU_41_02_arc_left_g1",
+        "CMU_41_02_arc_right_g1",
+        "CMU_41_03_sidestep_right_g1",
+        "CMU_69_16_pivot_g1",
+        "CMU_69_17_pivot_g1",
+        "CMU_69_18_pivot_g1",
+        "CMU_69_19_pivot_g1",
+        "CMU_76_10_pivot_right_g1",
+        "CMU_82_08_g1",
+        "CMU_82_14_g1",
+        "CMU_91_10_g1",
+        "CMU_91_27_a_g1",
+        "CMU_91_27_b_g1",
+        "Female1_A2_sway_t2_g1",
         "Female1_B10_walk_turn_left_45_g1_29",
         "Female1_B11_walk_turn_left_135_g1_29",
         "Female1_B13_walk_turn_right_45_g1_29",
@@ -2031,42 +2264,52 @@
         "Female1_B6_walk_backwards_to_stand_g1_29",
         "Female1_B7_walk_backwards_turn_forwards_g1_29",
         "Female1_B9_walk_turn_left_90_g1_29",
-        "HDM_bk_01-01_01_120_stageii_g1",
-        "HDM_bk_01-01_02_120_stageii_g1",
-        "HDM_bk_01-01_03_120_stageii_g1",
-        "HDM_bk_02-02_01_120_stageii_g1",
-        "HDM_bk_02-02_02_120_stageii_g1",
-        "HDM_dg_01-01_01_120_stageii_g1",
-        "HDM_dg_01-01_02_120_stageii_g1",
-        "HDM_dg_01-01_03_120_stageii_g1",
+        "HDM05_back_01_g1",
+        "HDM05_back_02_g1",
+        "HDM05_bk01_sidestep_pause_switch_g1",
+        "HDM05_bk02_slow_back_g1",
+        "HDM05_bk02_slow_forward_g1",
+        "HDM05_left_01_g1",
+        "HDM05_left_02_g1",
+        "HDM05_mm02_diagonal_right_g1",
+        "HDM05_right_01_g1",
+        "HDM05_right_02_g1",
+        "HDM05_tr01_pivot_left_g1",
+        "HDM05_tr01_sidestep_pause_switch_g1",
+        "HDM05_tr03_diagonal_left_g1",
         "HDM_dg_01-03_02_120_stageii_g1",
         "HDM_dg_01-03_03_120_stageii_g1",
         "HDM_dg_03-01_01_120_stageii_g1",
-        "HDM_mm_01-01_01_120_stageii_g1",
-        "HDM_mm_01-01_02_120_stageii_g1",
         "HDM_mm_01-03_01_120_stageii_g1",
         "HDM_mm_01-03_02_120_stageii_g1",
-        "HDM_mm_02-02_02_120_stageii_g1",
-        "HDM_mm_02-02_03_120_stageii_g1",
-        "HDM_tr_01-01_01_120_stageii_g1",
         "HDM_tr_03-01_01_120_stageii_g1",
-        "HDM_tr_05-03_04_120_stageii_g1",
+        "LAFAN_slow_arc_right_s1_g1",
+        "LAFAN_slow_walk1_s1_g1",
+        "LAFAN_slow_walk1_s2_g1",
+        "LAFAN_walk_s1_g1",
+        "Male1_A2_sway_g1",
+        "Male1_A2_sway_t2_g1",
+        "Male1_A2_sway_t3_g1",
+        "Male1_B22_side_left_g1",
+        "Male1_B23_side_right_g1",
         "Male1_Walk_B10_turn_left_45_g1_29",
         "Male1_Walk_B13_turn_right_45_g1_29",
         "Male1_Walk_B15_turn_around_g1_29",
         "Male1_Walk_B16_turn_change_g1_29",
         "Male1_Walk_B4_stand_to_walk_back_g1_29",
+        "Male2_A2_sway_g1",
         "Male2_B10_turn_left_45_g1_29",
         "Male2_B11_turn_left_135_g1_29",
         "Male2_B13_turn_right_90_g1_29",
         "Male2_B14_turn_right_45_g1_29",
         "Male2_B14_turn_right_45_t2_g1_29",
         "Male2_B15_turn_around_g1_29",
+        "Male2_B22_side_left_g1",
+        "Male2_B23_side_right_g1",
         "Male2_B4_stand_to_walk_backwards_g1_29",
-        "Male2_B9_turn_left_90_g1_29",
-        "S007_qk_walk1_g1_29"
+        "Male2_B9_turn_left_90_g1_29"
       ],
-      "bytes": 31724689,
+      "bytes": 18486518,
       "problems": []
     }
   },
