@@ -1,14 +1,40 @@
-# 鈹€鈹€ 澶栭儴 / 娲剧敓鏁版嵁锛坖unction 鎸囧悜 E:\G1\datasets锛夆攢鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€
+# ── 部署仓库（独立子仓库 / 构建与第三方库大文件）──────────────────────────────
+# 注：已追踪的 deploy/supermimic_patch/ 仍保持追踪；deploy/G1_deploy/ 及新增内容将被忽略
+deploy/
+
+# ── 外部 / 未重定向 / 派生数据集（不入库）────────────────────────────────────
 datasets/source/
 datasets/lafan1_g1/
 datasets/walk_gapfill/
 datasets/*/packed/
+datasets/*raw*/
+datasets/*unretargeted*/
 
-# 鈹€鈹€ vendored 涓婃父浠撳簱鍏冩暟鎹紙淇濈暀鍦ㄦ湰鍦帮紝涓嶆彁浜わ級鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€
+# 未重定向原始动捕、大体积数据与压缩包（.npz 保留用于 walk_only / g1_ase_45 训练）
+*.bvh
+*.fbx
+*.c3d
+*.amc
+*.asf
+*.pkl
+*.pickle
+*.h5
+*.hdf5
+*.npy
+*.zip
+*.tar
+*.tar.gz
+*.tar.bz2
+*.tar.xz
+*.tgz
+*.7z
+*.rar
+
+# ── vendored 上游仓库元数据（保留在本地，不提交）─────────────────────────────
 supermimic/.git.upstream/
 mjlab_research/.git.upstream/
 
-# 鈹€鈹€ 浣撶Н澶т笖璁粌涓嶉渶瑕佺殑鏂囨。 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€
+# ── 体积大且训练不需要的文档与测试 ───────────────────────────────────────────
 mjlab_research/docs/
 mjlab_research/notebooks/
 mjlab_research/tests/
@@ -17,10 +43,10 @@ mjlab_research/.github/
 mjlab_research/.claude/
 supermimic/.github/
 
-# 鈹€鈹€ 鏈湴宸ュ叿 / 棰勮 / 瀵嗛挜锛坈zy 鍐呭惈 flux-cli api_key.json锛岀粷涓嶆彁浜わ級鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€
+# ── 本地工具 / 预览 / 密钥（czy 内含 flux-cli api_key.json，绝不提交）────────
 czy/
 
-# 鈹€鈹€ Python / 鏋勫缓浜х墿 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€
+# ── Python / 构建产物 ────────────────────────────────────────────────────────
 .venv/
 venv/
 __pycache__/
@@ -33,45 +59,68 @@ dist/
 *.egg-info/
 .uv/
 
-# 鈹€鈹€ 璁粌浜х墿涓庢棩蹇?鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€
+# ── 训练产物、权重与日志 ─────────────────────────────────────────────────────
 logs/
 outputs/
 wandb/
 checkpoints/
+# 平台下载的 checkpoint 副本（规范位置是 models/）
+cloud_ckpt*/
 *.log
 *.pt
+*.pth
+*.ckpt
+*.safetensors
+*.bin
 *.csv
+# 权重需要进 pod 做回放/评估，models/ 下的 .pt 例外放行
+!models/**/*.pt
 
-# 鈹€鈹€ 绯荤粺 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€
-.DS_Store
-Thumbs.db
-desktop.ini
-# 本地运行产物（任务 payload / 日志轮询）
+# ── 回放与媒体大文件（仅放行已归档的 release / g1_velocity_replay 目录）──────
+*.mp4
+*.avi
+*.mov
+*.mkv
+*.webm
+*.gif
+replay_out/*
+!replay_out/*_release/
+!replay_out/*_release/*.mp4
+!replay_out/g1_velocity_replay/
+!replay_out/g1_velocity_replay/*.mp4
+# 回放产物的 .pt 镜像（仅用于平台上传）
+replay_out/**/*.pt
+
+# ── 临时文件与一次性运行产物 ─────────────────────────────────────────────────
+tmp/
+temp/
+*.tmp
+*.temp
+*.bak
+*.swp
+*.swo
+*~
+*.orig
+*.rej
+MUJOCO_LOG.TXT
 task_payload.json
 project_payload.json
+run_payload.json
 cloud_logs_*.txt
-
 diag*_payload.json
+diag*.json
 diag*.txt
 tid.txt
 *_info.txt
 *_log.txt
 *_log_url.txt
-
-# 训练产物：权重需要进 pod 做回放/评估，所以 models/ 下的 .pt 例外放行
-!models/**/*.pt
-
-# 一次性产物 / 运行日志（2026-11-27 清理后约定）
-cloud_ckpt*/            # 平台下载的 checkpoint 副本，规范位置是 models/
-replay_out/**/*.pt      # 回放产物的 .pt 镜像（仅用于平台上传）
 final_log.txt
 logs_*.txt
 logs_archive_*.txt
 progress_*.log
 monitor_*.log
-diag*.json
-diag*.txt
-task_payload.json
-project_payload.json
-run_payload.json
-tid.txt
+
+# ── 系统文件 ─────────────────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+desktop.ini
