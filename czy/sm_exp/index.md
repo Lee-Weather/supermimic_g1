@@ -9,6 +9,7 @@ G1 时代的历史见 `../../archive/g1_supermimic_archive.md`，不在此重写
 | 编号 | 日期 | 目标 | 运行状态 | 技能结论 | flux taskId | 账号 | 训练提交 |
 |---|---|---|---|---|---|---|---|
 | [exp_sm_f1_1](exp_sm_f1.md#exp_sm_f1_1) | 2026-11-30 | F1-29 首次接入：资产/数据/常量就位，跑通 preflight 与 30k 训练 | 已完成待回放 | 待回放验收（`#116` 穿地毒片段致平均存活 235 步） | `TASK_20261130_239`（前一次 `TASK_20261130_217` 失败） | limxeea21ezy989z@maxxspace.com | `f1@d5a0d42` |
+| [exp_sm_f1_2](exp_sm_f1.md#exp_sm_f1_2) | 2026-12-01 | 清洗 97 条纯净行走集 + `ls_iterations=40` + 2048 envs × 50k，解决存活偏短问题 | 冒烟中 | 待验收 | `TASK_20261201_088` | limxeea21ezy989z@maxxspace.com | `f1@db408ce` |
 
 ## 账号与项目
 
@@ -27,6 +28,8 @@ G1 时代的历史见 `../../archive/g1_supermimic_archive.md`，不在此重写
 |---|---|---|
 | `b2dc38a` | F1 接入首提交：资产、task 配置、cloud 入口、tools、docs、147 条数据集 | 235 文件 / 65.03 MB 原始 / ≈40 MB 传输 |
 | `d5a0d42` | preflight 修正：list/tuple 比较、goal 维度由猜测 700 改为实测 670（降级为 WARN） | 1 文件 |
+| `ab97476` | 更新 F1 `.gitignore`/`.gitattributes`、纳入 `czy/sm_exp/*.md` 与 G1 归档、清理 G1 历史产物 | 78 文件 |
+| `db408ce` | F1 数据集清洗至 97 条、补逐条物理硬门禁、`ls_iterations=40`、回填 `exp_sm_f1_1` 结项 | 58 文件 |
 
 ## 共享说明
 

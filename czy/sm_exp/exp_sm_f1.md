@@ -148,3 +148,87 @@ F1 没有任何可引用的实验数值，本轮只有准备基线：
 | 11-30 18:55:43 | `TASK_20261130_239` 完成（`taskStatus=5`） | 47 min 42 s 跑完 30k iters，共保存 36 个模型文件（`0000000`–`0029000` + 最终权重） |
 
 **已确认的环境事实**（后续实验不必再查）：镜像驱动 12.2 → `CUDA Graphs disabled`；mujoco-warp 4.0.1 + warp 1.17.0 可用；RTX 4090D 24 GiB；本账号累计消耗约 `3.3 + 6.9 = 10.2` 单位（剩余约 39.8 单位）。
+
+
+---
+
+<a id="exp_sm_f1_2"></a>
+## exp_sm_f1_2 · 清洗 97 条纯净行走集 + `ls_iterations=40` + 50k 基线（2026-12-01）
+
+**运行状态**：冒烟中（已提交排队，从零训练）　**技能结论**：待验收　**任务**：`TASK_20261201_088`
+**训练提交**：分支 `f1` @ `db408ce`　**账号**：limxeea21ezy989z@maxxspace.com
+
+### 1. 上一轮结论与教训
+
+上一轮 `exp_sm_f1_1`（`TASK_20261130_239`，1024 envs × 30k = 30.7M steps）端到端全链路跑通且无 NaN，但末 72 轮平均存活仅 **235.2 步（4.70 s）**，`anchor_pos` 终止占 **50.1%**（`2.63`，而 `anchor_ori = 0.00`），`err_joint_pos = 0.9085 rad`。
+
+根因排查已核验：
+1. **坏数据劫持 `ReturnSampler`**：`sampling_top1_bin` 72/72 次锁死在 `0.9252`（Clip `#116 HDM_tr_05-03_04_120`，实为倾角 `178.8°` 的翻滚杂技且骨盆穿地 `-0.242 m`），另检出 `#136`（伏地爬行 `z=0.28–0.34 m`, `tilt=67.9°`）、3 条跳跃长序列、多条局部 `50°–66°` 大弯腰和滑脚/跑步片段。
+2. **物理求解器偶发溢出**：F1 18 个凸包 mesh 碰撞在默认 `ls_iterations=20` 下，日志尾段报出 157 次 `linesearch iterations limit reached`。
+3. **有效训练量偏小**：30.7M steps 仅为 G1 `30k@4096envs`（1.23 亿步）的 1/4。
+
+### 2. 本轮目标
+
+在纯净 97 条行走集上**从零训练**，重点验证三个问题（走路质量待训练完成后再跑 headless 回放验收）：
+1. 剔除穿地/大弯腰/跳跃/滑脚/跑步片段后，`anchor_pos` 提前终止是否大幅下降、`Mean episode length` 是否逼近本版数据集 372 步（7.45 s）理论天花板；
+2. `ls_iterations=40` 是否消除 `linesearch iterations limit reached` 警告；
+3. `2048 envs × 50k`（1.02 亿步）在 4090D 24G 下显存与吞吐是否稳定、跟踪误差（`err_joint_pos` / `err_anchor_pos`）是否显著优于首轮。
+
+### 3. 修改内容
+
+- **修改一：两轮 MuJoCo 人工审核清洗数据集（147 条 → 97 条 / 25.7 min）**。
+  经两轮离屏视频审核（`tools/render_f1_datareview.py`、`tools/render_f1_datareview_r2.py`）：
+  - 23 条高动态跑步/冲刺/急停/推恢复（含 `#134 LAFAN_run_moderate_s2`）移至本地 `datasets/f1_umr_stage2/npz/`（已加入 `.gitignore`，留二阶段课程）；
+  - 27 条穿地/塌陷/跳跃/大弯腰/重滑脚坏片段直接删除；
+  - 排除清单固化至 `datasets/f1_umr/excluded_clips.json`。
+- **修改二：补强逐条物理硬门禁**（`tools/check_f1_motion_dataset.py`）。新增 per-clip 硬断言：`root_z ∈ [0.48, 0.72]`、`tilt ≤ 35°`、`max|v| ≤ 2.0 m/s`、`max|single_jv| ≤ 14.66 rad/s`，杜绝少量坏帧被分位数掩盖。
+- **修改三：放宽碰撞线搜索迭代上限**（`mjlab_research/src/mjlab/tasks/tracking/config/f1/env_cfgs.py`）。`cfg.sim.mujoco.ls_iterations` 由 `20` 调至 `40`。
+- **修改四：扩大训练规模**（运行参数变更，从零训练）。`num_envs` 由 `1024` 提至 `2048`，`iters` 由 `30000` 提至 `50000`（总计 **1.024 亿 env-steps**），`save-interval` 设为 `2000`。其余机器人常数（PD/armature/action_scale/`soft_joint_pos_limit_factor=1.0`/关闭自碰撞）与世界模型/actor 结构完全沿用 `exp_sm_f1_1`。
+
+### 4. 修改文件
+
+| 文件 | 作用 |
+|---|---|
+| `datasets/f1_umr/npz/*`（删/移 50 条，余 97 条） | 一阶段纯净行走训练集 |
+| `datasets/f1_umr/excluded_clips.json` | 人工审核排除与二阶段清单 |
+| `mjlab_research/src/mjlab/tasks/tracking/config/f1/env_cfgs.py` | `cfg.sim.mujoco.ls_iterations = 40` |
+| `tools/check_f1_motion_dataset.py` | 新增逐条（per-clip）物理质检硬门禁 |
+| `tools/render_f1_datareview.py`、`tools/render_f1_datareview_r2.py` | 异常参考轨迹 MuJoCo 审核回放脚本 |
+| `.gitignore` | 新增忽略 `datasets/f1_umr_stage2/` |
+
+训练提交：`f1@db408ce`（已推送至 `origin/f1`）。
+
+### 5. 训练参数
+
+- **机器人常数**：与 `exp_sm_f1_1` §5 完全一致（未修改 `f1_constants.py`）；仅 `sim.mujoco.ls_iterations: 20 → 40`。
+- **数据**：`datasets/f1_umr/packed`（由云端 bootstrap 从 97 条 `npz` 现场打包），**97 条 / 77,080 帧 / 25.69 min @ 50 Hz**。
+  - 新版逐条质检 `PASS`：全集 `root_z ∈ [0.506, 0.656] m`、`max_tilt = 28.8°`、`max_lv = 1.86 m/s`、`max_single_jv = 12.4 rad/s`（全部低于电机额定 14.66）；脚底 `p50 = +2.4 mm / min = 0.000 m`、触地率 **87.0%**。
+  - 理论平均回合上限（500 步封顶）：**372.3 步（7.45 s）**。
+- **云端**：
+
+| 项 | 值 |
+|---|---|
+| `flux taskId` / `taskName` | `TASK_20261201_088` / `f1_supermimic_gencoord_clean97_50k` |
+| 账号 / 项目 | `limxeea21ezy989z@maxxspace.com` / `PRO_20261127_003` |
+| `startScript` | `gm-run supermimic_g1/cloud/launch.py --task-id SuperMimic-GenCoord-F1 --num-envs 2048 --iters 50000 --save-interval 2000` |
+| 镜像 / 算力 | `BJX00000093` / `V000136`；`ESKU000001` 1×4090D 24G（5.76 单位/h） |
+| 槽位与控制 | `slot_mix = {motion: 1.0, velocity: 0.0}`；50 Hz（`0.005 × 4`），episode 10 s，总计 1.024 亿 env-steps |
+
+### 6. 预期与验收
+
+| 指标 | 预期 | 观察方式 |
+|---|---|---|
+| `Mean episode length` | 逼近理论天花板（期望 **≥ 330–360 步** / 372.3 步上限） | 训练日志 |
+| `Episode_Termination/anchor_pos` | 从首轮 2.63（50.1%）降至接近 0 | 训练日志 |
+| `linesearch` 溢出警告 | 相比首轮 157 次显著减少或归零 | 训练日志 |
+| `Mean reward` / `err_joint_pos` | reward 显著超过首轮 24.32，`err_joint_pos` 从 0.91 明显下降 | 训练日志 |
+| 技能验收 | 跑完后下载权重并做 headless motion 回放验收，不以日志指标代替走路验收 | 下一步回放 |
+
+### 7. 实验结果
+
+**当前摘要**：`TASK_20261201_088` 已于 `2026-12-01 10:55:17` 创建并执行 `task run`（当前 `taskStatus=2` 排队中），预计 ~25–35 min 完成 bootstrap + preflight + 20 iter 冒烟后进入正式训练（预计总耗时 ~2–2.5 h，消耗 ~12–15 单位，在剩余 ~39.8 单位预算内）。
+
+| 时间 | 阶段 | 结果 |
+|---|---|---|
+| 12-01 10:53 | 推送 `f1@db408ce` | 97 条纯净集 + 逐条门禁 + `ls_iterations=40` |
+| 12-01 10:55:17 | `TASK_20261201_088` 提交启动 | `taskStatus=2`（排队中） |
