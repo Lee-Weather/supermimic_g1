@@ -612,6 +612,7 @@ def main() -> int:
 
     frames, positions = [], []
     err_apos_list, err_bpos_list, err_jpos_list, z_list = [], [], [], []
+    vx_list, vy_list, wz_list, tilt_list = [], [], [], []
     resets = 0
     for step in range(seg_steps):
       obs_prev = env.get_observations()
@@ -642,15 +643,26 @@ def main() -> int:
       _, _, dones, _ = env.step(actions)
       player.last_actions = actions.clone().detach()
 
-      # 采集本步实时跟踪指标
+      # 采集本步实时跟踪指标与机体系三轴速度 / 躯干倾角
       e_ap = float(mcmd.metrics["error_anchor_pos"][0].detach().cpu())
       e_bp = float(mcmd.metrics["error_body_pos"][0].detach().cpu())
       e_jp = float(mcmd.metrics["error_joint_pos"][0].detach().cpu())
       rz = float(mcmd.robot_anchor_pos_w[0, 2].detach().cpu())
+      q_wxyz = mcmd.robot_anchor_quat_w[0]
+      lin_b = _quat_rot_inv(q_wxyz, mcmd.robot_anchor_lin_vel_w[0])
+      ang_b = _quat_rot_inv(q_wxyz, mcmd.robot_anchor_ang_vel_w[0])
+      act_vx, act_vy, act_wz = float(lin_b[0]), float(lin_b[1]), float(ang_b[2])
+      gz = max(-1.0, min(1.0, 1.0 - 2.0 * float(q_wxyz[1] ** 2 + q_wxyz[2] ** 2)))
+      tilt_deg = float(np.degrees(np.arccos(gz)))
+
       err_apos_list.append(e_ap)
       err_bpos_list.append(e_bp)
       err_jpos_list.append(e_jp)
       z_list.append(rz)
+      vx_list.append(act_vx)
+      vy_list.append(act_vy)
+      wz_list.append(act_wz)
+      tilt_list.append(tilt_deg)
       positions.append(mcmd.robot_anchor_pos_w[0, :2].detach().cpu().numpy())
 
       if bool(torch.any(dones)):
@@ -667,6 +679,16 @@ def main() -> int:
               f"{clip_label}",
               f"t={step * 0.02:5.2f}s/{seg_steps * 0.02:.1f}s  z={rz:.2f}m  resets={resets}",
               f"err_anc={e_ap:.3f}m  err_body={e_bp:.3f}m  err_j={e_jp:.2f}rad",
+            ],
+            scale=1,
+          )
+        elif args.overlay and cmd is not None:
+          frame = _draw_overlay(
+            frame.copy(),
+            [
+              f"CMD  vx {cmd[0]:+.2f}  vy {cmd[1]:+.2f}  wz {cmd[2]:+.2f}",
+              f"ACT  vx {act_vx:+.2f}  vy {act_vy:+.2f}  wz {act_wz:+.2f}",
+              f"t={step * 0.02:5.2f}s/{seg_steps * 0.02:.1f}s  z={rz:.2f}m  tilt={tilt_deg:4.1f}deg  resets={resets}",
             ],
             scale=1,
           )
@@ -698,8 +720,15 @@ def main() -> int:
     m_bp = float(np.mean(err_bpos_list)) if err_bpos_list else 0.0
     m_jp = float(np.mean(err_jpos_list)) if err_jpos_list else 0.0
     min_z = float(np.min(z_list)) if z_list else 0.0
+    max_tilt = float(np.max(tilt_list)) if tilt_list else 0.0
+    # 速度稳态均值跳过前 50 步（1.0 s 加速过渡期）
+    skip = 50 if len(vx_list) > 100 else 0
+    mean_vx = float(np.mean(vx_list[skip:])) if vx_list else 0.0
+    mean_vy = float(np.mean(vy_list[skip:])) if vy_list else 0.0
+    mean_wz = float(np.mean(wz_list[skip:])) if wz_list else 0.0
     print(
-      f"[replay] {name}: steps={seg_steps} resets={resets} min_z={min_z:.3f}m "
+      f"[replay] {name}: steps={seg_steps} resets={resets} min_z={min_z:.3f}m max_tilt={max_tilt:.1f}deg "
+      f"act(vx,vy,wz)=({mean_vx:+.3f},{mean_vy:+.3f},{mean_wz:+.3f}) "
       f"err_anc={m_ap:.3f}m err_body={m_bp:.3f}m err_j={m_jp:.3f}rad "
       f"mean_speed={mean_speed:.3f}m/s disp={displacement:.2f}m",
       flush=True,
@@ -711,6 +740,10 @@ def main() -> int:
       "frames": len(frames),
       "resets": resets,
       "min_z_m": f"{min_z:.3f}",
+      "max_tilt_deg": f"{max_tilt:.1f}",
+      "mean_vx_mps": f"{mean_vx:+.3f}",
+      "mean_vy_mps": f"{mean_vy:+.3f}",
+      "mean_wz_rads": f"{mean_wz:+.3f}",
       "err_anchor_m": f"{m_ap:.4f}",
       "err_body_m": f"{m_bp:.4f}",
       "err_joint_rad": f"{m_jp:.4f}",
