@@ -488,6 +488,8 @@ def main() -> int:
                   help="diff the ONNX action against the training actor each step")
   ap.add_argument("--deploy-onnx", default=None,
                   help="exported policy .onnx; runs the deploy obs/action path")
+  ap.add_argument("--hlc-ckpt", default=None,
+                  help="Stateful HLC 检查点 (.pt)；启用后与冻结底座 decoder 组合执行速度控制回放")
   ap.add_argument("--flush-sleep", type=float, default=0.0,
                   help="seconds to idle at the end so the uploader can drain its queue")
   ap.add_argument("--width", type=int, default=640)
@@ -529,7 +531,51 @@ def main() -> int:
   actor.eval()
   wm.dynamics.eval()
 
-  player = HeadlessReplay(env, actor)
+  policy_for_player = actor
+  if args.hlc_ckpt:
+    # 将 Stateful HLC 与冻结底座 decoder 包装成与 MultiEncoderAE 同构的推理接口
+    from supermimic.hlc.networks import (
+      FrozenSuperMimicDecoder,
+      load_hlc_checkpoint,
+      sha256_file,
+    )
+
+    base_actor_path = Path(args.model_dir) / "actor.pt"
+    hlc_actor, hlc_meta = load_hlc_checkpoint(
+      args.hlc_ckpt, device=device, expected_base_sha256=sha256_file(base_actor_path)
+    )
+    hlc_actor.eval()
+    frozen_dec = FrozenSuperMimicDecoder.from_actor_checkpoint(base_actor_path, device=device)
+
+    class _HLCReplayPolicy(torch.nn.Module):
+      """适配 HeadlessReplay 的 HLC + 冻结底座组合推理包装器。"""
+
+      def __init__(self, hlc, dec, task_specs):
+        super().__init__()
+        self.hlc = hlc
+        self.dec = dec
+        self.task_specs = task_specs
+        self.history_length = 1
+
+      def set_slot_mix(self, slot_mix):
+        del slot_mix
+
+      @torch.no_grad()
+      def forward(self, obs_td):
+        rep = obs_td["history"][:, -1]
+        cmd = obs_td["goal_velocity"]
+        z = self.hlc.mean_latent(cmd, rep)
+        return self.dec(z, rep)
+
+    policy_for_player = _HLCReplayPolicy(hlc_actor, frozen_dec, actor.task_specs)
+    args.task = "velocity"
+    print(
+      f"[replay] 启用 HLC+冻结底座组合模式: ckpt={args.hlc_ckpt} "
+      f"(stage={hlc_meta.get('stage')})",
+      flush=True,
+    )
+
+  player = HeadlessReplay(env, policy_for_player)
   player.setup_supermimic(
     dynamics=wm.dynamics,
     representation=wm.representation,

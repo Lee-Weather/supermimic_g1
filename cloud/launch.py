@@ -32,6 +32,9 @@ VENV_DIR = Path(
 VENV_PY = VENV_DIR / "bin/python"
 TRAIN = ROOT / "supermimic/src/supermimic/scripts/train.py"
 REPLAY = ROOT / "supermimic/src/supermimic/scripts/replay_headless.py"
+HLC_COLLECT = ROOT / "supermimic/src/supermimic/scripts/hlc_collect_ref.py"
+HLC_PRETRAIN = ROOT / "supermimic/src/supermimic/scripts/hlc_pretrain_bc.py"
+HLC_PPO = ROOT / "supermimic/src/supermimic/scripts/hlc_train_ppo.py"
 BOOTSTRAP = ROOT / "cloud/bootstrap.sh"
 TASK_ID = "Supermimic-GenCoord-G1".replace("Supermimic", "SuperMimic")
 
@@ -126,6 +129,19 @@ def main() -> int:
   ap.add_argument("--replay-clips", type=int, default=1)
   ap.add_argument("--velocity-script", default="0,0,0")
   ap.add_argument("--velocity-ramp", default=None)
+  ap.add_argument("--hlc-ckpt", default=None)
+  # HLC 两阶段训练与流水线模式（基于冻结底座如 exp_sm_3）
+  ap.add_argument("--hlc-collect", action="store_true")
+  ap.add_argument("--hlc-pretrain", action="store_true")
+  ap.add_argument("--hlc-ppo", action="store_true")
+  ap.add_argument("--hlc-pipeline", action="store_true")
+  ap.add_argument("--ref-path", default="logs/hlc_ref/hlc_ref_exp_sm_3.pt")
+  ap.add_argument("--init-hlc", default="logs/hlc_pretrain_bc/hlc_bc_best.pt")
+  ap.add_argument("--out-dir", default=None)
+  ap.add_argument("--bc-epochs", type=int, default=80)
+  ap.add_argument("--ppo-iters", type=int, default=1200)
+  ap.add_argument("--pipeline-eval-2a", action="store_true",
+                  help="在 --hlc-pipeline 中同时对阶段 2a 纯监督权重跑一遍无头回放")
   ap.add_argument("--flush-sleep", type=float, default=0.0)
   args, extra = ap.parse_known_args()
 
@@ -152,6 +168,133 @@ def main() -> int:
     print("[launch] no venv python; abort", flush=True)
     return 2
 
+  if args.hlc_collect:
+    base_dir = args.model_dir or "models/g1_walk90_motion_30k_20261201"
+    cmd = [
+      str(VENV_PY), "-u", str(HLC_COLLECT),
+      "--task-id", TASK_ID,
+      "--model-dir", base_dir,
+      "--motion-file", args.motion_file,
+      "--out-path", args.ref_path,
+    ]
+    if args.flush_sleep:
+      cmd += ["--flush-sleep", str(args.flush_sleep)]
+    cmd += extra
+    return run(cmd)
+
+  if args.hlc_pretrain:
+    base_dir = args.model_dir or "models/g1_walk90_motion_30k_20261201"
+    cmd = [
+      str(VENV_PY), "-u", str(HLC_PRETRAIN),
+      "--ref-path", args.ref_path,
+      "--model-dir", base_dir,
+      "--out-dir", args.out_dir or "logs/hlc_pretrain_bc",
+      "--epochs", str(args.bc_epochs),
+    ]
+    if args.flush_sleep:
+      cmd += ["--flush-sleep", str(args.flush_sleep)]
+    cmd += extra
+    return run(cmd)
+
+  if args.hlc_ppo:
+    base_dir = args.model_dir or "models/g1_walk90_motion_30k_20261201"
+    cmd = [
+      str(VENV_PY), "-u", str(HLC_PPO),
+      "--model-dir", base_dir,
+      "--ref-path", args.ref_path,
+      "--init-hlc", args.init_hlc,
+      "--out-dir", args.out_dir or "logs/hlc_ppo",
+      "--num-envs", str(args.num_envs),
+      "--iters", str(args.ppo_iters),
+      "--save-interval", str(args.save_interval),
+    ]
+    if args.flush_sleep:
+      cmd += ["--flush-sleep", str(args.flush_sleep)]
+    cmd += extra
+    return run(cmd)
+
+  if args.hlc_pipeline:
+    # 单任务一条龙：阶段 0 采集 -> 阶段 2a 纯监督预热 -> (可选 2a 回放) -> 阶段 2b PPO -> (可选 2b 回放)
+    base_dir = args.model_dir or "models/g1_walk90_motion_30k_20261201"
+    pipe_dir = Path(args.out_dir or "logs/hlc_pipeline")
+    ref_out = str(pipe_dir / "hlc_ref.pt")
+    bc_dir = pipe_dir / "bc"
+    ppo_dir = pipe_dir / "ppo"
+
+    code = run([
+      str(VENV_PY), "-u", str(HLC_COLLECT),
+      "--task-id", TASK_ID,
+      "--model-dir", base_dir,
+      "--motion-file", args.motion_file,
+      "--out-path", ref_out,
+    ])
+    if code != 0:
+      return code
+
+    code = run([
+      str(VENV_PY), "-u", str(HLC_PRETRAIN),
+      "--ref-path", ref_out,
+      "--model-dir", base_dir,
+      "--out-dir", str(bc_dir),
+      "--epochs", str(args.bc_epochs),
+    ])
+    if code != 0:
+      return code
+
+    bc_ckpt = str(bc_dir / "hlc_bc_best.pt")
+    if args.pipeline_eval_2a and args.velocity_ramp:
+      code = run([
+        str(VENV_PY), "-u", str(REPLAY),
+        "--task-id", TASK_ID,
+        "--model-dir", base_dir,
+        "--hlc-ckpt", bc_ckpt,
+        "--task", "velocity",
+        "--motion-file", args.motion_file,
+        "--velocity-ramp", args.velocity_ramp,
+        "--out-dir", str(ROOT / "replay_out/hlc_2a"),
+        "--width", "512", "--height", "384",
+      ])
+      if code != 0:
+        return code
+
+    code = run([
+      str(VENV_PY), "-u", str(HLC_PPO),
+      "--model-dir", base_dir,
+      "--ref-path", ref_out,
+      "--init-hlc", bc_ckpt,
+      "--out-dir", str(ppo_dir),
+      "--num-envs", str(args.num_envs),
+      "--iters", str(args.ppo_iters),
+      "--save-interval", str(args.save_interval),
+      *extra,
+    ])
+    if code != 0:
+      return code
+
+    if args.velocity_ramp:
+      best_ppo = ppo_dir / "hlc_ppo_best.pt"
+      final_ckpt = str(best_ppo if best_ppo.exists() else ppo_dir / "hlc_ppo.pt")
+      code = run([
+        str(VENV_PY), "-u", str(REPLAY),
+        "--task-id", TASK_ID,
+        "--model-dir", base_dir,
+        "--hlc-ckpt", final_ckpt,
+        "--task", "velocity",
+        "--motion-file", args.motion_file,
+        "--velocity-ramp", args.velocity_ramp,
+        "--out-dir", str(ROOT / "replay_out/hlc_2b"),
+        "--width", "512", "--height", "384",
+        "--flush-sleep", str(args.flush_sleep),
+      ])
+      return code
+
+    if args.flush_sleep:
+      import time
+
+      print(f"[launch] idling {args.flush_sleep:.0f}s so uploads drain", flush=True)
+      time.sleep(args.flush_sleep)
+    return 0
+
   if args.replay:
     if not args.model_dir:
       print("[launch] --replay needs --model-dir", flush=True)
@@ -165,8 +308,10 @@ def main() -> int:
       "--clips", str(args.replay_clips),
       "--velocity-script", args.velocity_script,
       "--motion-file", args.motion_file,
-      "--out-dir", str(ROOT / "replay_out"),
+      "--out-dir", str(ROOT / (args.out_dir or "replay_out")),
     ]
+    if args.hlc_ckpt:
+      cmd += ["--hlc-ckpt", args.hlc_ckpt]
     if args.velocity_ramp:
       cmd += ["--velocity-ramp", args.velocity_ramp]
     if args.flush_sleep:
