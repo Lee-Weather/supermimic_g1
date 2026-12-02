@@ -252,6 +252,8 @@ def run_ramp(env, player, args, out_dir, mediapy) -> int:
   p_idx_steps = 0
   for p_idx, (steps, target) in enumerate(phases):
     positions = []
+    act_vels = []
+    resets_before = player.reset_count
     for i in range(steps):
       # linear ramp from the previous phase target to this one
       frac = (i + 1) / steps
@@ -259,11 +261,12 @@ def run_ramp(env, player, args, out_dir, mediapy) -> int:
       for axis in range(3):
         player.set_raw_goal(player.current_task, axis, cmd[axis])
       _, _ = player._step_once()
+      lin_b = _quat_rot_inv(mcmd.robot_anchor_quat_w[0], mcmd.robot_anchor_lin_vel_w[0])
+      ang_b = _quat_rot_inv(mcmd.robot_anchor_quat_w[0], mcmd.robot_anchor_ang_vel_w[0])
+      act_vels.append((float(lin_b[0]), float(lin_b[1]), float(ang_b[2])))
       frame = _render(env)
       if frame is not None:
         if args.overlay:
-          lin_b = _quat_rot_inv(mcmd.robot_anchor_quat_w[0], mcmd.robot_anchor_lin_vel_w[0])
-          ang_b = _quat_rot_inv(mcmd.robot_anchor_quat_w[0], mcmd.robot_anchor_ang_vel_w[0])
           elapsed = (p_idx_steps + i + 1) / 50.0
           frame = _draw_overlay(frame, [
             f"CMD  vx {cmd[0]:+.2f}  vy {cmd[1]:+.2f}  wz {cmd[2]:+.2f}",
@@ -275,6 +278,9 @@ def run_ramp(env, player, args, out_dir, mediapy) -> int:
       positions.append(mcmd.robot_anchor_pos_w[0, :2].detach().cpu().numpy())
 
     arr = np.stack(positions)
+    vel_arr = np.asarray(act_vels, dtype=np.float64)
+    act_vx, act_vy, act_wz = float(vel_arr[:, 0].mean()), float(vel_arr[:, 1].mean()), float(vel_arr[:, 2].mean())
+    seg_resets = player.reset_count - resets_before
     deltas = np.linalg.norm(np.diff(arr, axis=0), axis=1) if len(arr) > 1 else np.zeros(1)
     duration = max((len(arr) - 1) * 0.02, 1e-6)
     mean_speed = float(deltas.sum() / duration)
@@ -282,12 +288,14 @@ def run_ramp(env, player, args, out_dir, mediapy) -> int:
     cmd_txt = f"{target[0]:+.2f},{target[1]:+.2f},{target[2]:+.2f}"
     print(
       f"[replay] phase{p_idx:02d} cmd_target={cmd_txt} steps={steps} "
-      f"mean_speed={mean_speed:.3f} m/s disp={displacement:.2f} m",
+      f"act=({act_vx:+.3f},{act_vy:+.3f},{act_wz:+.3f}) "
+      f"mean_speed={mean_speed:.3f} m/s disp={displacement:.2f} m resets={seg_resets}",
       flush=True,
     )
     phase_rows.append({"phase": p_idx, "steps": steps, "cmd_target": cmd_txt,
+                       "act_vx": f"{act_vx:+.3f}", "act_vy": f"{act_vy:+.3f}", "act_wz": f"{act_wz:+.3f}",
                        "mean_speed_mps": f"{mean_speed:.3f}",
-                       "displacement_m": f"{displacement:.2f}"})
+                       "displacement_m": f"{displacement:.2f}", "resets": seg_resets})
     p_idx_steps += steps
     prev = target
 
