@@ -179,35 +179,40 @@ def make_velocity_task(
   )
 
 
-# The wide default spans more than walk-only data can support (27% of the sampled
-# commands come out backwards, lateral is pure noise). SM_VEL_RANGE=conservative
-# tightens everything to the region the dataset actually covers so the labels stay
-# reachable: vx p95 = 0.99 m/s, |wz| p95 = 1.98 rad/s, lateral ~ 0.
-_VEL_CONSERVATIVE = os.environ.get("SM_VEL_RANGE", "wide").lower() in (
-  "conservative",
-  "narrow",
-  "tight",
-)
+# 速度指令范围档位（通过环境变量 SM_VEL_RANGE 选择）：
+# - wide：原始宽范围，适合高动态多动作全集；
+# - conservative：G1 walk_only 保守范围（vx [-0.3, 1.1], vy [-0.2, 0.2]）；
+# - f1_walk：适配 F1 walk_pure_v0 实测机体系速度分布（vx p1..p99=-0.70..+1.25,
+#   vy p1..p99=-0.47..+0.51, wz p5..p95=-1.45..+1.35），消除 conservative 边界
+#   clamp 堆积引起的后退/侧移 1.7-2.7x 过冲，同时收紧命令噪声提升线性跟速精度。
+_VEL_PROFILE = os.environ.get("SM_VEL_RANGE", "wide").lower()
+if _VEL_PROFILE in ("conservative", "narrow", "tight"):
+  _VEL_X_RANGE = (-0.3, 1.1)
+  _VEL_Y_RANGE = (-0.2, 0.2)
+  _VEL_WZ_RANGE = (-2.0, 2.0)
+  _VEL_NOISE = (0.25, 0.1, 0.4)
+elif _VEL_PROFILE == "f1_walk":
+  _VEL_X_RANGE = (-0.7, 1.1)
+  _VEL_Y_RANGE = (-0.5, 0.5)
+  _VEL_WZ_RANGE = (-2.0, 2.0)
+  _VEL_NOISE = (0.15, 0.08, 0.3)
+else:
+  _VEL_X_RANGE = (-1.5, 1.5)
+  _VEL_Y_RANGE = (-0.5, 0.5)
+  _VEL_WZ_RANGE = (-3.14, 3.14)
+  _VEL_NOISE = (0.5, 0.5, 0.785)
 
 
 @dataclass(frozen=True)
 class VelocityTaskCfg:
   """Body-frame velocity-command task."""
 
-  lin_vel_x_range: tuple[float, float] = (
-    (-0.3, 1.1) if _VEL_CONSERVATIVE else (-1.5, 1.5)
-  )
-  lin_vel_y_range: tuple[float, float] = (
-    (-0.2, 0.2) if _VEL_CONSERVATIVE else (-0.5, 0.5)
-  )
-  ang_vel_z_range: tuple[float, float] = (
-    (-2.0, 2.0) if _VEL_CONSERVATIVE else (-3.14, 3.14)
-  )
+  lin_vel_x_range: tuple[float, float] = _VEL_X_RANGE
+  lin_vel_y_range: tuple[float, float] = _VEL_Y_RANGE
+  ang_vel_z_range: tuple[float, float] = _VEL_WZ_RANGE
   window_frames: int = 25
   """Centered-mean window over motion-velocity command. 0/1 = raw instantaneous."""
-  command_noise: tuple[float, float, float] = (
-    (0.25, 0.1, 0.4) if _VEL_CONSERVATIVE else (0.5, 0.5, 0.785)
-  )
+  command_noise: tuple[float, float, float] = _VEL_NOISE
   """Uniform noise half-width per axis (lin_x, lin_y, ang_z) added to the
   velocity command each step, then clamped to the configured ranges."""
 

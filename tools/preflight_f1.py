@@ -72,7 +72,7 @@ def dim_of(value) -> int:
 def main() -> int:
   parser = argparse.ArgumentParser(description=__doc__,
                                    formatter_class=argparse.RawDescriptionHelpFormatter)
-  parser.add_argument("--motion-file", default=str(REPO / "datasets/f1_umr/packed"))
+  parser.add_argument("--motion-file", default=str(REPO / "datasets/walk_pure_v0/packed"))
   parser.add_argument("--device", default="cuda")
   parser.add_argument("--num-envs", type=int, default=2)
   parser.add_argument("--steps", type=int, default=5)
@@ -107,8 +107,19 @@ def main() -> int:
   check("entity", entity.num_actuators == 29, f"num_actuators={entity.num_actuators}")
   check("entity", not entity.is_fixed_base, "free base")
   check("entity", model.nq == 36, f"nq={model.nq} (7 + 29)")
-  check("entity", np.allclose(model.dof_damping, 0.0),
-        f"passive damping all zero (max {model.dof_damping.max():.3g})")
+  # 核验第一层真机辨识被动阻尼与干摩擦：下肢 12 关节为非零辨识值，上身 17 关节被动阻尼保持 0
+  leg_damping = [
+    float(model.dof_damping[model.jnt_dofadr[mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, n)]])
+    for n in entity.joint_names
+    if any(k in n for k in ("_hip_", "_knee_", "_ankle_"))
+  ]
+  upper_damping = [
+    float(model.dof_damping[model.jnt_dofadr[mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, n)]])
+    for n in entity.joint_names
+    if not any(k in n for k in ("_hip_", "_knee_", "_ankle_"))
+  ]
+  check("entity", all(v > 0.0 for v in leg_damping) and np.allclose(upper_damping, 0.0),
+        f"leg viscous_damping [{min(leg_damping):.4f}, {max(leg_damping):.4f}], upper all zero")
   check("entity", model.nkey >= 1, f"{model.nkey} keyframe(s)")
   data = mujoco.MjData(model)
   mujoco.mj_resetDataKeyframe(model, data, 0)
@@ -121,8 +132,8 @@ def main() -> int:
     name = model.actuator(i).name
     by_gain.setdefault(round(float(model.actuator_gainprm[i][0]), 3), name)
   print("  actuator stiffness groups:", {k: v for k, v in sorted(by_gain.items())})
-  check("entity", len(by_gain) == 8,
-        f"{len(by_gain)} distinct stiffness groups (expect 8: 65/70/90/60/49/120/35/20)")
+  check("entity", len(by_gain) == 7,
+        f"{len(by_gain)} distinct stiffness groups (expect 7: 20/35/45/60/70/90/120)")
 
   # ---------------- 3. env config ----------------
   cfg = load_env_cfg(TASK_ID)

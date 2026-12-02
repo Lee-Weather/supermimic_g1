@@ -72,7 +72,11 @@ def clean_env() -> dict[str, str]:
 def default_motion(task_id: str = TASK_ID) -> str:
   """mjlab treats a directory as a *packed* motion dir (needs motion_ends.npy); per-clip
   .npz files must be passed as a glob. Prefer the packed dir when bootstrap built it."""
-  dataset = "f1_umr" if "F1" in task_id else "walk_only"
+  if "F1" in task_id:
+    # F1 一阶段默认优先使用全量人工审片清洗后的纯净行走集 walk_pure_v0
+    dataset = "walk_pure_v0" if (ROOT / "datasets/walk_pure_v0/npz").is_dir() else "f1_umr"
+  else:
+    dataset = "walk_only"
   packed = ROOT / f"datasets/{dataset}/packed"
   if packed.is_dir():
     return str(packed)
@@ -120,8 +124,8 @@ def main() -> int:
   # downstream velocity-command head alongside motion tracking.
   ap.add_argument("--motion-mix", type=float, default=None)
   ap.add_argument("--velocity-mix", type=float, default=None)
-  # "conservative" narrows the velocity command ranges to what walk-only data covers.
-  ap.add_argument("--vel-range", choices=("wide", "conservative"), default=None)
+  # "conservative" narrows for G1 walk_only; "f1_walk" matches F1 walk_pure_v0 body-vel range.
+  ap.add_argument("--vel-range", choices=("wide", "conservative", "f1_walk"), default=None)
   # Replay mode: skip training, drive the trained actor headless and record mp4 segments.
   ap.add_argument("--replay", action="store_true")
   ap.add_argument("--model-dir", default=None)

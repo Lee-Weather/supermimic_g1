@@ -11,7 +11,7 @@ G1 时代的历史见 `../../archive/g1_supermimic_archive.md`，不在此重写
 | [exp_sm_f1_1](exp_sm_f1.md#exp_sm_f1_1) | 2026-11-30 | F1-29 首次接入：资产/数据/常量就位，跑通 preflight 与 30k 训练 | 已完成待回放 | 待回放验收（`#116` 穿地毒片段致平均存活 235 步） | `TASK_20261130_239`（前一次 `TASK_20261130_217` 失败） | limxeea21ezy989z@maxxspace.com | `f1@d5a0d42` |
 | [exp_sm_f1_2](exp_sm_f1.md#exp_sm_f1_2) | 2026-12-01 | 清洗 97 条纯净行走集 + `ls_iterations=40` + 2048 envs × 50k，解决存活偏短问题 | 失败（训练中途强杀） | 中途 4.67k 已达 `rew=43.39 / epLen=500`（已留 `0004000`） | `TASK_20261201_088` | limxeea21ezy989z@maxxspace.com | `f1@db408ce` |
 | [exp_sm_f1_2.1](exp_sm_f1.md#exp_sm_f1_2_1) | 2026-12-01 | 同 97 条集与 `ls_iterations=40`，回调 `1024 envs × 50k` 防容器强杀（每日志 200 轮存盘） | 已测试 | **达标**（6/6 零摔倒，`err_body 1.7–3.1cm`，人工验收通过） | `TASK_20261201_194`（回放 `TASK_20261201_215`） | limxeea21ezy989z@maxxspace.com | `f1@ae324d3`（回放 `e40aabf`） |
-| [exp_sm_f1_3](exp_sm_f1.md#exp_sm_f1_3) | 2026-12-01 | F1 速度控制多任务（`motion 0.5 / velocity 0.5`，`conservative` 范围，1024 envs × 80k） | 已完成待回放 | 待三轴速度回放验收（`rew=46.93 / epLen=500 / bc=0.0125`） | `TASK_20261201_233` | limxeea46n37enkn@maxxspace.com | `f1@482d830` |
+| [exp_sm_f1_3](exp_sm_f1.md#exp_sm_f1_3) | 2026-12-01 | F1 速度控制多任务（`motion 0.5 / velocity 0.5`，`conservative` 范围，1024 envs × 80k） | 已测试 | **部分达标**（9/9 零摔倒，站/前进/转向/走转极准；后退与侧移因边界 clamp 堆积过冲 1.7–2.7×） | `TASK_20261201_233`（回放 `TASK_20261202_058`） | limxeea46n37enkn@maxxspace.com | `f1@482d830`（回放 `4d1b415`） |
 
 ## 账号与项目
 

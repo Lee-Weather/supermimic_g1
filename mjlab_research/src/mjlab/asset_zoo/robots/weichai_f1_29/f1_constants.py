@@ -77,20 +77,31 @@ EFFORT_8116 = 130.0
 EFFORT_ANKLE_PITCH = 241.875
 EFFORT_ANKLE_ROLL = 144.0
 
-# (stiffness, damping) per actuator family, matching exp_f1_7.6/7.7 pdGains.
+# 下肢 12 关节同步真机参数辨识结果（czy/real/parameter_identification.json，stage1_100hz_identified）：
+# - stiffness / damping：采用辨识后真机在板 PD（hip_pitch 70/9.5、hip_roll 70/9.0、
+#   hip_yaw 90/4.2、knee 90/7.0、ankle_pitch 60/4.3、ankle_roll 45/2.3）；
+# - frictionloss：直接采用辨识库伦干摩擦 Fc（覆盖 XML 中旧占位 0.5/0.2）；
+# - viscous_damping：原辨识表中的 viscous 已扣除 005 URDF 自带阻尼 0.05，因 f1_29.xml
+#   已将关节被动阻尼清零，此处统一加回 0.05 还原真机总粘滞阻尼 B。
+URDF_BASE_VISCOUS = 0.05
+
 F1_ACTUATOR_HIP_PITCH = BuiltinPositionActuatorCfg(
   target_names_expr=(".*_hip_pitch_joint",),
-  stiffness=65.0,
-  damping=8.0,
+  stiffness=70.0,
+  damping=9.5,
   effort_limit=EFFORT_8116,
   armature=ARMATURE_8116,
+  frictionloss=1.2195,
+  viscous_damping=0.313 + URDF_BASE_VISCOUS,  # 总粘滞阻尼 B = 0.363
 )
 F1_ACTUATOR_HIP_ROLL = BuiltinPositionActuatorCfg(
   target_names_expr=(".*_hip_roll_joint",),
   stiffness=70.0,
-  damping=8.0,
+  damping=9.0,
   effort_limit=EFFORT_8116,
   armature=ARMATURE_8116,
+  frictionloss=1.2195,
+  viscous_damping=0.313 + URDF_BASE_VISCOUS,  # 总粘滞阻尼 B = 0.363
 )
 F1_ACTUATOR_HIP_YAW = BuiltinPositionActuatorCfg(
   target_names_expr=(".*_hip_yaw_joint",),
@@ -98,13 +109,17 @@ F1_ACTUATOR_HIP_YAW = BuiltinPositionActuatorCfg(
   damping=4.2,
   effort_limit=EFFORT_8116,
   armature=ARMATURE_8116,
+  frictionloss=0.6205,
+  viscous_damping=0.0325 + URDF_BASE_VISCOUS,  # 总粘滞阻尼 B = 0.0825
 )
 F1_ACTUATOR_KNEE = BuiltinPositionActuatorCfg(
   target_names_expr=(".*_knee_pitch_joint",),
   stiffness=90.0,
-  damping=6.9,
+  damping=7.0,
   effort_limit=EFFORT_8116,
   armature=ARMATURE_8116,
+  frictionloss=0.60,
+  viscous_damping=0.40 + URDF_BASE_VISCOUS,  # 总粘滞阻尼 B = 0.450
 )
 F1_ACTUATOR_ANKLE_PITCH = BuiltinPositionActuatorCfg(
   target_names_expr=(".*_ankle_pitch_joint",),
@@ -112,13 +127,17 @@ F1_ACTUATOR_ANKLE_PITCH = BuiltinPositionActuatorCfg(
   damping=4.3,
   effort_limit=EFFORT_ANKLE_PITCH,
   armature=ARMATURE_ANKLE_PITCH,
+  frictionloss=0.5427,
+  viscous_damping=0.6868 + URDF_BASE_VISCOUS,  # 总粘滞阻尼 B = 0.7368
 )
 F1_ACTUATOR_ANKLE_ROLL = BuiltinPositionActuatorCfg(
   target_names_expr=(".*_ankle_roll_joint",),
-  stiffness=49.0,
-  damping=2.4,
+  stiffness=45.0,
+  damping=2.3,
   effort_limit=EFFORT_ANKLE_ROLL,
   armature=ARMATURE_ANKLE_ROLL,
+  frictionloss=0.3716,
+  viscous_damping=0.4303 + URDF_BASE_VISCOUS,  # 总粘滞阻尼 B = 0.4803
 )
 # Lumbar yaw/roll share one motor rating; pitch is a stronger one (180 vs 150).
 F1_ACTUATOR_LUMBAR = BuiltinPositionActuatorCfg(
@@ -292,7 +311,7 @@ def get_f1_robot_cfg() -> EntityCfg:
 # command inside ~+-0.25 rad; 0.25 does that while leaving the other joints on the
 # standard formula.
 F1_ACTION_SCALE: dict[str, float] = {
-  ".*_hip_pitch_joint": 0.25 * EFFORT_8116 / 65.0,
+  ".*_hip_pitch_joint": 0.25 * EFFORT_8116 / 70.0,
   ".*_hip_roll_joint": 0.25 * EFFORT_8116 / 70.0,
   ".*_hip_yaw_joint": 0.25 * EFFORT_8116 / 90.0,
   ".*_knee_pitch_joint": 0.25 * EFFORT_8116 / 90.0,
