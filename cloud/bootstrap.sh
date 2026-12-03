@@ -161,7 +161,7 @@ print("mjlab + supermimic import OK", flush=True)
 PY
 
 say "=== 6. pack the motion datasets (npz -> packed, ~20 s each) ==="
-for dataset in walk_only f1_umr walk_pure_v0 walk_pure_v0.1; do
+for dataset in walk_only f1_umr walk_pure_v0 walk_pure_v0.1 run_plus_v0 run_plus_v0.1; do
   if [ -d "$ROOT/datasets/$dataset/npz" ] && [ ! -d "$ROOT/datasets/$dataset/packed" ]; then
     "$VENV/bin/python" -u "$ROOT/mjlab_research/src/mjlab/scripts/pack_motions.py" \
       --input "$ROOT/datasets/$dataset/npz/*.npz" \
@@ -196,11 +196,19 @@ else
       || { echo "[FATAL] F1 preflight failed"; exit 1; }
   fi
   # tyro bool flags need an explicit value: `--runner.headless True`, not `--runner.headless`.
+  SMOKE_EXTRA=()
+  if [ -n "${SMOKE_ACTOR_OBS:-}" ]; then
+    SMOKE_EXTRA+=(--runner.actor-obs "$SMOKE_ACTOR_OBS")
+  fi
+  if [ -n "${SMOKE_HISTORY_LENGTH:-}" ]; then
+    SMOKE_EXTRA+=(--runner.history-length "$SMOKE_HISTORY_LENGTH")
+  fi
   "$VENV/bin/python" -u supermimic/src/supermimic/scripts/train.py "$SMOKE_TASK" \
     --num-envs 64 \
     --motion-file "$SMOKE_DATA" \
     --runner.max-iterations 20 \
     --runner.headless True \
+    "${SMOKE_EXTRA[@]}" \
     || { echo "[FATAL] smoke training failed"; exit 1; }
 fi
 

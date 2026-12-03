@@ -194,6 +194,16 @@ class FastVelocityPolicy:
             for kind, _, p in ckpt_lib.mlp_layers(weights, "decoder")
         ]
         self.eps = np.float32(ckpt_lib.NORMALIZER_EPS)
+        # 自动从权重形状识别观测模式（rep_state=68 或 proprio=93）与历史帧数 H
+        self.obs_dim = int(self.obs_mean.shape[-1])
+        enc_out_dim = int(self.enc_layers[-1][1][0].shape[0])
+        dec_in_dim = int(self.dec_layers[0][1][0].shape[1])
+        if (dec_in_dim - enc_out_dim) % self.obs_dim != 0:
+            raise ValueError(
+                f"无法推断 history_length: dec_in={dec_in_dim}, latent={enc_out_dim}, obs_dim={self.obs_dim}"
+            )
+        self.history_length = (dec_in_dim - enc_out_dim) // self.obs_dim
+        self.obs_mode = "proprio" if self.obs_dim == 93 else "rep_state"
 
     @staticmethod
     def _run_mlp(x: np.ndarray, layers) -> np.ndarray:
@@ -208,12 +218,60 @@ class FastVelocityPolicy:
                 x = _gelu_fast(x)
         return x
 
-    def __call__(self, goal: np.ndarray, rep_state: np.ndarray) -> np.ndarray:
+    def __call__(self, goal: np.ndarray, obs_window: np.ndarray) -> np.ndarray:
+        """支持单帧 (obs_dim,) 或历史窗 (H, obs_dim)，与 MultiEncoderAE.forward 逐位等价。"""
         goal_n = (goal[None, :] - self.goal_mean) / (self.goal_std + self.eps)
-        rep_n = (rep_state[None, :] - self.obs_mean) / (self.obs_std + self.eps)
+        if obs_window.ndim == 1:
+            obs_n = ((obs_window[None, :] - self.obs_mean) / (self.obs_std + self.eps)).reshape(1, -1)
+        else:
+            # (H, obs_dim) 按最后一维逐帧归一化后 frame-major 展平
+            obs_n = ((obs_window - self.obs_mean) / (self.obs_std + self.eps)).reshape(1, -1)
         latent = np.tanh(self._run_mlp(goal_n, self.enc_layers))
-        x = np.concatenate([latent, rep_n], axis=-1)
+        x = np.concatenate([latent, obs_n], axis=-1)
         return self._run_mlp(x, self.dec_layers)[0]
+
+
+class SensorHistoryBuffer:
+    """维护策略观测历史环：同时兼容 rep_state(68) 与真机 proprio(93 x H)。"""
+
+    def __init__(self, obs_mode: str, history_length: int, default_q: np.ndarray) -> None:
+        self.obs_mode = obs_mode
+        self.history_length = history_length
+        self.default_q = default_q.astype(np.float64)
+        self.last_action = np.zeros(len(default_q), dtype=np.float32)
+        self.ring: np.ndarray | None = None
+
+    def reset(self) -> None:
+        self.last_action[:] = 0.0
+        self.ring = None
+
+    def observe(self, data: mujoco.MjData) -> np.ndarray:
+        rot = quat_mat(data.qpos[3:7])
+        # MuJoCo 自由关节 qvel[3:6] 已在机体系，与 base_link 上的 imu_ang_vel 同源
+        w_b = data.qvel[3:6].copy()
+        g_b = rot.T @ np.array([0.0, 0.0, -1.0])
+        if self.obs_mode == "proprio":
+            # 纯真机传感器观测：[g_b(3), w_b(3), qj_rel(29), vj(29), last_action(29)] = 93 维
+            frame = np.concatenate(
+                [g_b, w_b, data.qpos[7:36] - self.default_q, data.qvel[6:35], self.last_action]
+            ).astype(np.float32)
+        else:
+            v_b = rot.T @ data.qvel[0:3]
+            frame = np.concatenate(
+                [[data.qpos[2]], g_b, v_b, w_b, data.qpos[7:36], data.qvel[6:35]]
+            ).astype(np.float32)
+
+        if self.history_length == 1:
+            return frame
+        if self.ring is None:
+            # 首帧复制填满历史环，对齐 SuperMimicRunner._seed_sim_history
+            self.ring = np.repeat(frame[None, :], self.history_length, axis=0)
+        else:
+            self.ring = np.concatenate([self.ring[1:], frame[None, :]], axis=0)
+        return self.ring
+
+    def record_action(self, action: np.ndarray) -> None:
+        self.last_action = action.astype(np.float32, copy=True)
 
 
 def quat_mat(q: np.ndarray) -> np.ndarray:
@@ -481,18 +539,12 @@ def run_segment(
     positions: list[np.ndarray] = []
     vx_list, vy_list, wz_list, z_list, tilt_list = [], [], [], [], []
     resets = 0
+    obs_buf = SensorHistoryBuffer(policy.obs_mode, policy.history_length, default_q)
 
     for step in range(steps):
-        rot = quat_mat(data.qpos[3:7])
-        v_b = rot.T @ data.qvel[0:3]
-        # MuJoCo 自由关节 qvel[3:6] 已在机体系，严禁再次乘以 rot.T
-        w_b = data.qvel[3:6].copy()
-        g_b = rot.T @ np.array([0.0, 0.0, -1.0])
-        rep = np.concatenate(
-            [[data.qpos[2]], g_b, v_b, w_b, data.qpos[7:36], data.qvel[6:35]]
-        ).astype(np.float32)
-
-        action = policy(goal, rep)
+        obs_in = obs_buf.observe(data)
+        action = policy(goal, obs_in)
+        obs_buf.record_action(action)
         data.ctrl[:] = default_q + action_scale * action.astype(np.float64)
         for _ in range(substeps):
             mujoco.mj_step(model, data)
@@ -519,6 +571,7 @@ def run_segment(
             resets += 1
             place_on_floor(model, data, foot_parts, init_q, init_quat, init_z)
             data.ctrl[:] = default_q
+            obs_buf.reset()
 
         if record_video and renderer is not None:
             cam.lookat[:] = data.xpos[track_body_id]
@@ -587,6 +640,7 @@ def run_continuous(
     stage_rows: list[dict] = []
     total_resets = 0
     global_step = 0
+    obs_buf = SensorHistoryBuffer(policy.obs_mode, policy.history_length, default_q)
 
     writer = imageio.get_writer(
         str(video_path),
@@ -603,15 +657,9 @@ def run_continuous(
             stage_resets = 0
 
             for local_step in range(steps_per_stage):
-                rot = quat_mat(data.qpos[3:7])
-                v_b = rot.T @ data.qvel[0:3]
-                w_b = data.qvel[3:6].copy()
-                g_b = rot.T @ np.array([0.0, 0.0, -1.0])
-                rep = np.concatenate(
-                    [[data.qpos[2]], g_b, v_b, w_b, data.qpos[7:36], data.qvel[6:35]]
-                ).astype(np.float32)
-
-                action = policy(goal, rep)
+                obs_in = obs_buf.observe(data)
+                action = policy(goal, obs_in)
+                obs_buf.record_action(action)
                 data.ctrl[:] = default_q + action_scale * action.astype(np.float64)
                 for _ in range(substeps):
                     mujoco.mj_step(model, data)
@@ -637,6 +685,7 @@ def run_continuous(
                     total_resets += 1
                     place_on_floor(model, data, foot_parts, init_q, init_quat, init_z)
                     data.ctrl[:] = default_q
+                    obs_buf.reset()
 
                 cam.lookat[:] = data.xpos[track_body_id]
                 cam.lookat[2] = max(0.55, float(data.xpos[track_body_id, 2]))

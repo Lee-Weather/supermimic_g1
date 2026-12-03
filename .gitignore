@@ -7,6 +7,7 @@ datasets/f1_umr_stage2/
 datasets/walk_slow_candidates/
 datasets/cmu_slow_top25/
 datasets/stage2_in/
+datasets/lafan1_run_long/
 datasets/*_smoke/
 datasets/*/packed/
 datasets/**/*.npy
@@ -49,6 +50,8 @@ czy/*
 !czy/sm_exp/
 czy/sm_exp/*
 !czy/sm_exp/*.md
+# 机载部署工程（本地专用，显式声明不入库；已被上面的 czy/* 覆盖）
+czy/deploy/
 
 # ── Python / 构建 / 缓存产物 ───────────────────────────────────────────────────
 .venv/

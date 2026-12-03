@@ -131,6 +131,9 @@ def main() -> int:
   ap.add_argument("--velocity-mix", type=float, default=None)
   # "conservative" narrows for G1 walk_only; "f1_walk" matches F1 walk_pure_v0 body-vel range.
   ap.add_argument("--vel-range", choices=("wide", "conservative", "f1_walk"), default=None)
+  # 观测模式：rep_state（含特权 z/v_b）或 proprio（纯真机 IMU + 关节编码器历史窗）
+  ap.add_argument("--actor-obs", choices=("rep_state", "proprio"), default=None)
+  ap.add_argument("--history-length", type=int, default=None)
   # Replay mode: skip training, drive the trained actor headless and record mp4 segments.
   ap.add_argument("--replay", action="store_true")
   ap.add_argument("--model-dir", default=None)
@@ -158,6 +161,12 @@ def main() -> int:
   if args.vel_range is not None:
     TASK_ENV["SM_VEL_RANGE"] = args.vel_range
     print(f"[launch] velocity command range = {args.vel_range}", flush=True)
+  if args.actor_obs is not None:
+    TASK_ENV["SMOKE_ACTOR_OBS"] = args.actor_obs
+    print(f"[launch] actor_obs = {args.actor_obs}", flush=True)
+  if args.history_length is not None:
+    TASK_ENV["SMOKE_HISTORY_LENGTH"] = str(args.history_length)
+    print(f"[launch] history_length = {args.history_length}", flush=True)
 
   if not VENV_PY.exists() and not args.skip_bootstrap:
     print(f"[launch] venv missing at {VENV_DIR} -> bootstrap (one-time, ~10 min)", flush=True)
@@ -205,8 +214,12 @@ def main() -> int:
     "--runner.max-iterations", str(args.iters),
     "--runner.save-interval", str(args.save_interval),
     "--runner.headless", "True",
-    *extra,
   ]
+  if args.actor_obs is not None:
+    cmd += ["--runner.actor-obs", args.actor_obs]
+  if args.history_length is not None:
+    cmd += ["--runner.history-length", str(args.history_length)]
+  cmd += extra
   return run(cmd)
 
 
