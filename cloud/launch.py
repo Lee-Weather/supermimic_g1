@@ -73,8 +73,13 @@ def default_motion(task_id: str = TASK_ID) -> str:
   """mjlab treats a directory as a *packed* motion dir (needs motion_ends.npy); per-clip
   .npz files must be passed as a glob. Prefer the packed dir when bootstrap built it."""
   if "F1" in task_id:
-    # F1 一阶段默认优先使用全量人工审片清洗后的纯净行走集 walk_pure_v0
-    dataset = "walk_pure_v0" if (ROOT / "datasets/walk_pure_v0/npz").is_dir() else "f1_umr"
+    # F1 一阶段默认按最新版本优先使用 walk_pure_v0.1 -> walk_pure_v0 -> f1_umr
+    if (ROOT / "datasets/walk_pure_v0.1/npz").is_dir():
+      dataset = "walk_pure_v0.1"
+    elif (ROOT / "datasets/walk_pure_v0/npz").is_dir():
+      dataset = "walk_pure_v0"
+    else:
+      dataset = "f1_umr"
   else:
     dataset = "walk_only"
   packed = ROOT / f"datasets/{dataset}/packed"

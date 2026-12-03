@@ -40,7 +40,7 @@ DEFAULT_XML = (
     / "mjlab_research/src/mjlab/asset_zoo/robots/weichai_f1_29/xmls/f1_29.xml"
 )
 DEFAULT_CKPT = REPO / "models/f1_walk_velocity_80k_20261201/actor.pt"
-DEFAULT_PACKED = REPO / "datasets/walk_pure_v0/packed"
+DEFAULT_PACKED = REPO / "datasets/walk_pure_v0.1/packed"
 
 # 与 exp_sm_f1_3 云端 TASK_20261202_058 完全一致的 9 段三轴速度测试脚本
 DEFAULT_VELOCITY_SCRIPT = (
@@ -555,6 +555,150 @@ def run_segment(
     return stats, frames
 
 
+def run_continuous(
+    *,
+    model: mujoco.MjModel,
+    data: mujoco.MjData,
+    policy: FastVelocityPolicy,
+    renderer: mujoco.Renderer,
+    scene_opt: mujoco.MjvOption,
+    cam: mujoco.MjvCamera,
+    track_body_id: int,
+    foot_parts: list[tuple[int, np.ndarray]],
+    default_q: np.ndarray,
+    action_scale: np.ndarray,
+    init_q: np.ndarray,
+    init_quat: np.ndarray,
+    init_z: float,
+    cmds: list[tuple[float, float, float]],
+    steps_per_stage: int,
+    substeps: int,
+    fps: int,
+    video_path: Path,
+    overlay_enabled: bool,
+) -> list[dict]:
+    """在单条连续视频中依次切换多组速度指令（挡位之间不重置机器人，真实模拟连续推油门）。"""
+    place_on_floor(model, data, foot_parts, init_q, init_quat, init_z)
+    data.ctrl[:] = default_q
+
+    total_steps = len(cmds) * steps_per_stage
+    total_sec = total_steps * 0.02
+    stage_sec = steps_per_stage * 0.02
+    stage_rows: list[dict] = []
+    total_resets = 0
+    global_step = 0
+
+    writer = imageio.get_writer(
+        str(video_path),
+        fps=fps,
+        codec="libx264",
+        quality=8,
+        macro_block_size=16,
+    )
+    try:
+        for stage_idx, cmd in enumerate(cmds):
+            goal = np.asarray(cmd, dtype=np.float32)
+            vx_list, vy_list, wz_list, z_list, tilt_list = [], [], [], [], []
+            positions: list[np.ndarray] = []
+            stage_resets = 0
+
+            for local_step in range(steps_per_stage):
+                rot = quat_mat(data.qpos[3:7])
+                v_b = rot.T @ data.qvel[0:3]
+                w_b = data.qvel[3:6].copy()
+                g_b = rot.T @ np.array([0.0, 0.0, -1.0])
+                rep = np.concatenate(
+                    [[data.qpos[2]], g_b, v_b, w_b, data.qpos[7:36], data.qvel[6:35]]
+                ).astype(np.float32)
+
+                action = policy(goal, rep)
+                data.ctrl[:] = default_q + action_scale * action.astype(np.float64)
+                for _ in range(substeps):
+                    mujoco.mj_step(model, data)
+
+                rot_after = quat_mat(data.qpos[3:7])
+                lin_b = rot_after.T @ data.qvel[0:3]
+                ang_b = data.qvel[3:6]
+                act_vx, act_vy, act_wz = float(lin_b[0]), float(lin_b[1]), float(ang_b[2])
+                rz = float(data.qpos[2])
+                q_wxyz = data.qpos[3:7]
+                gz = max(-1.0, min(1.0, 1.0 - 2.0 * float(q_wxyz[1] ** 2 + q_wxyz[2] ** 2)))
+                tilt_deg = float(np.degrees(np.arccos(gz)))
+
+                vx_list.append(act_vx)
+                vy_list.append(act_vy)
+                wz_list.append(act_wz)
+                z_list.append(rz)
+                tilt_list.append(tilt_deg)
+                positions.append(data.qpos[0:2].copy())
+
+                if tilt_deg > 60.0 or rz < 0.30:
+                    stage_resets += 1
+                    total_resets += 1
+                    place_on_floor(model, data, foot_parts, init_q, init_quat, init_z)
+                    data.ctrl[:] = default_q
+
+                cam.lookat[:] = data.xpos[track_body_id]
+                cam.lookat[2] = max(0.55, float(data.xpos[track_body_id, 2]))
+                renderer.update_scene(data, camera=cam, scene_option=scene_opt)
+                frame = renderer.render().copy()
+                if overlay_enabled:
+                    # 显示当前挡位最近 1 s 滑动均值便于肉眼读稳态速度
+                    win = vx_list[max(0, len(vx_list) - 50) :]
+                    vx_smooth = float(np.mean(win))
+                    frame = draw_overlay(
+                        frame,
+                        [
+                            f"STAGE {stage_idx + 1}/{len(cmds)}   CMD  vx {cmd[0]:+.2f}  vy {cmd[1]:+.2f}  wz {cmd[2]:+.2f}",
+                            f"ACT  vx {act_vx:+.2f} (1s avg {vx_smooth:+.2f})  vy {act_vy:+.2f}  wz {act_wz:+.2f}",
+                            f"t={global_step * 0.02:5.2f}s/{total_sec:.1f}s  "
+                            f"stage_t={local_step * 0.02:4.1f}s/{stage_sec:.1f}s  "
+                            f"z={rz:.2f}m  tilt={tilt_deg:4.1f}deg  resets={total_resets}",
+                        ],
+                        scale=1,
+                    )
+                writer.append_data(frame)
+                global_step += 1
+
+            arr = np.stack(positions)
+            disp = float(np.linalg.norm(arr[-1] - arr[0])) if len(arr) > 1 else 0.0
+            skip = 50 if len(vx_list) > 100 else 0
+            mean_vx = float(np.mean(vx_list[skip:]))
+            std_vx = float(np.std(vx_list[skip:]))
+            mean_vy = float(np.mean(vy_list[skip:]))
+            mean_wz = float(np.mean(wz_list[skip:]))
+            min_z = float(np.min(z_list))
+            max_tilt = float(np.max(tilt_list))
+            print(
+                f"[sweep] stage {stage_idx + 1}/{len(cmds)} cmd=({cmd[0]:+.2f},{cmd[1]:+.2f},{cmd[2]:+.2f}) "
+                f"t=[{stage_idx * stage_sec:4.1f}s..{(stage_idx + 1) * stage_sec:4.1f}s]: "
+                f"resets={stage_resets} min_z={min_z:.3f}m tilt={max_tilt:4.1f}deg "
+                f"act_vx={mean_vx:+.3f}+/-{std_vx:.3f} vy={mean_vy:+.3f} wz={mean_wz:+.3f} disp={disp:.2f}m",
+                flush=True,
+            )
+            stage_rows.append(
+                {
+                    "stage": stage_idx + 1,
+                    "t_start_s": f"{stage_idx * stage_sec:.1f}",
+                    "t_end_s": f"{(stage_idx + 1) * stage_sec:.1f}",
+                    "cmd_vx": f"{cmd[0]:+.2f}",
+                    "cmd_vy": f"{cmd[1]:+.2f}",
+                    "cmd_wz": f"{cmd[2]:+.2f}",
+                    "resets": stage_resets,
+                    "min_z_m": f"{min_z:.3f}",
+                    "max_tilt_deg": f"{max_tilt:.1f}",
+                    "mean_vx_mps": f"{mean_vx:+.3f}",
+                    "std_vx_mps": f"{std_vx:.3f}",
+                    "mean_vy_mps": f"{mean_vy:+.3f}",
+                    "mean_wz_rads": f"{mean_wz:+.3f}",
+                    "displacement_m": f"{disp:.2f}",
+                }
+            )
+    finally:
+        writer.close()
+    return stage_rows
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--ckpt", type=Path, default=DEFAULT_CKPT, help="SuperMimic actor.pt 路径")
@@ -573,6 +717,8 @@ def main() -> int:
         default="identified",
         help="物理参数版本：identified=第一层真机辨识参数，legacy=exp_sm_f1_3 旧参数",
     )
+    ap.add_argument("--continuous", action="store_true", help="连续扫描模式：将所有速度挡位录制在同一条视频中且中间不重置")
+    ap.add_argument("--video-name", default="velocity_sweep.mp4", help="连续模式下的输出视频文件名")
     ap.add_argument("--skip-existing", action="store_true", help="已有 .mp4 的段跳过写视频（仍跑数值对拍）")
     ap.add_argument("--no-overlay", action="store_true", help="关闭左上角 HUD 叠加文字")
     ap.add_argument("--compare-csv", type=Path, default=None, help="可选：与云端 replay_summary.csv 逐段对拍")
@@ -616,6 +762,44 @@ def main() -> int:
                 cloud_map[row["segment"]] = row
 
     cmds = parse_script(args.script)
+
+    if args.continuous:
+        video_path = args.out / args.video_name
+        stage_rows = run_continuous(
+            model=model,
+            data=data,
+            policy=policy,
+            renderer=renderer,
+            scene_opt=scene_opt,
+            cam=cam,
+            track_body_id=track_body_id,
+            foot_parts=foot_parts,
+            default_q=default_q,
+            action_scale=action_scale,
+            init_q=init_q,
+            init_quat=init_quat,
+            init_z=init_z,
+            cmds=cmds,
+            steps_per_stage=args.steps,
+            substeps=substeps,
+            fps=args.fps,
+            video_path=video_path,
+            overlay_enabled=not args.no_overlay,
+        )
+        renderer.close()
+        csv_out = video_path.with_suffix(".csv")
+        with csv_out.open("w", newline="", encoding="utf-8") as fh:
+            w = csv.DictWriter(fh, fieldnames=list(stage_rows[0].keys()))
+            w.writeheader()
+            w.writerows(stage_rows)
+        print(
+            f"[local-replay] 连续扫描完成！耗时 {time.perf_counter() - t0:.1f}s，"
+            f"视频 -> {video_path} ({video_path.stat().st_size / (1024 * 1024):.2f} MB)，"
+            f"统计 -> {csv_out}",
+            flush=True,
+        )
+        return 0
+
     local_rows: list[dict] = []
     written_videos: list[str] = []
 

@@ -72,7 +72,7 @@ def dim_of(value) -> int:
 def main() -> int:
   parser = argparse.ArgumentParser(description=__doc__,
                                    formatter_class=argparse.RawDescriptionHelpFormatter)
-  parser.add_argument("--motion-file", default=str(REPO / "datasets/walk_pure_v0/packed"))
+  parser.add_argument("--motion-file", default=str(REPO / "datasets/walk_pure_v0.1/packed"))
   parser.add_argument("--device", default="cuda")
   parser.add_argument("--num-envs", type=int, default=2)
   parser.add_argument("--steps", type=int, default=5)

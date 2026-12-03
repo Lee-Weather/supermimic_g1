@@ -4,6 +4,9 @@ datasets/raw/
 datasets/lafan1_g1/
 datasets/walk_gapfill/
 datasets/f1_umr_stage2/
+datasets/walk_slow_candidates/
+datasets/cmu_slow_top25/
+datasets/stage2_in/
 datasets/*_smoke/
 datasets/*/packed/
 datasets/**/*.npy

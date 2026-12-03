@@ -161,7 +161,7 @@ print("mjlab + supermimic import OK", flush=True)
 PY
 
 say "=== 6. pack the motion datasets (npz -> packed, ~20 s each) ==="
-for dataset in walk_only f1_umr walk_pure_v0; do
+for dataset in walk_only f1_umr walk_pure_v0 walk_pure_v0.1; do
   if [ -d "$ROOT/datasets/$dataset/npz" ] && [ ! -d "$ROOT/datasets/$dataset/packed" ]; then
     "$VENV/bin/python" -u "$ROOT/mjlab_research/src/mjlab/scripts/pack_motions.py" \
       --input "$ROOT/datasets/$dataset/npz/*.npz" \
@@ -180,7 +180,9 @@ else
   SMOKE_TASK="${SMOKE_TASK:-SuperMimic-GenCoord-G1}"
   case "$SMOKE_TASK" in
     *F1*)
-      if [ -d "$ROOT/datasets/walk_pure_v0/packed" ]; then
+      if [ -d "$ROOT/datasets/walk_pure_v0.1/packed" ]; then
+        SMOKE_DATA="$ROOT/datasets/walk_pure_v0.1/packed"
+      elif [ -d "$ROOT/datasets/walk_pure_v0/packed" ]; then
         SMOKE_DATA="$ROOT/datasets/walk_pure_v0/packed"
       else
         SMOKE_DATA="$ROOT/datasets/f1_umr/packed"

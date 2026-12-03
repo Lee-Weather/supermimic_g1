@@ -12,6 +12,7 @@ G1 时代的历史见 `../../archive/g1_supermimic_archive.md`，不在此重写
 | [exp_sm_f1_2](exp_sm_f1.md#exp_sm_f1_2) | 2026-12-01 | 清洗 97 条纯净行走集 + `ls_iterations=40` + 2048 envs × 50k，解决存活偏短问题 | 失败（训练中途强杀） | 中途 4.67k 已达 `rew=43.39 / epLen=500`（已留 `0004000`） | `TASK_20261201_088` | limxeea21ezy989z@maxxspace.com | `f1@db408ce` |
 | [exp_sm_f1_2.1](exp_sm_f1.md#exp_sm_f1_2_1) | 2026-12-01 | 同 97 条集与 `ls_iterations=40`，回调 `1024 envs × 50k` 防容器强杀（每日志 200 轮存盘） | 已测试 | **达标**（6/6 零摔倒，`err_body 1.7–3.1cm`，人工验收通过） | `TASK_20261201_194`（回放 `TASK_20261201_215`） | limxeea21ezy989z@maxxspace.com | `f1@ae324d3`（回放 `e40aabf`） |
 | [exp_sm_f1_3](exp_sm_f1.md#exp_sm_f1_3) | 2026-12-01 | F1 速度控制多任务（`motion 0.5 / velocity 0.5`，`conservative` 范围，1024 envs × 80k） | 已测试 | **部分达标**（9/9 零摔倒，站/前进/转向/走转极准；后退与侧移因边界 clamp 堆积过冲 1.7–2.7×） | `TASK_20261201_233`（回放 `TASK_20261202_058`） | limxeea46n37enkn@maxxspace.com | `f1@482d830`（回放 `4d1b415`） |
+| [exp_sm_f1_4](exp_sm_f1.md#exp_sm_f1_4) | 2026-12-02 | `walk_pure_v0`（80 条纯净集）+ 第一层真机辨识参数 + `f1_walk` 放宽三轴速度范围，双槽位 1024 × 80k | 已测试 | **达标（待人工审片落签）**：24/24 本地闭环零摔倒，后退/侧移过冲彻底根治（`-0.3→-0.29`, `-0.6→-0.60`, `±0.4→+0.44/-0.41`, `+1.0→+1.00`） | `TASK_20261202_517`（本地闭环验收） | limxeea46n37enkn@maxxspace.com | `f1@fa444d4` |
 
 ## 账号与项目
 
@@ -34,6 +35,8 @@ G1 时代的历史见 `../../archive/g1_supermimic_archive.md`，不在此重写
 | `db408ce` | F1 数据集清洗至 97 条、补逐条物理硬门禁、`ls_iterations=40`、回填 `exp_sm_f1_1` 结项 | 58 文件 |
 | `e40aabf` | 归档 `models/f1_walk_50k_20261201/`、增强 `replay_headless.py --clip-indices` 与回放跳过冒烟 | 10 文件 |
 | `482d830` | `exp_sm_f1_2.1` 达标落签（用作 `exp_sm_f1_3` 训练基线） | 2 文件 |
+| `4d1b415` | 归档 `models/f1_walk_velocity_80k_20261201/` 与速度回放脚本更新 | 6 文件 |
+| `fa444d4` | 新增 `walk_pure_v0`（80 条纯净集）、第一层真机辨识 PD/摩擦/阻尼、`f1_walk` 速度范围及本地回放/审片工具 | 90 文件 / ~16 MB |
 
 ## 共享说明
 
