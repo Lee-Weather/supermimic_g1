@@ -67,8 +67,22 @@ def pd_gains(
   else:
     actuators = [asset.actuators[asset_cfg.actuator_ids]]
 
+  joint_id_set: set[int] | None = None
+  if asset_cfg.joint_names is not None:
+    if isinstance(asset_cfg.joint_ids, list):
+      joint_id_set = set(asset_cfg.joint_ids)
+    elif isinstance(asset_cfg.joint_ids, int):
+      joint_id_set = {asset_cfg.joint_ids}
+
   for actuator in actuators:
     ctrl_ids = actuator.global_ctrl_ids
+    # 若仅按 joint_names 指定子集，则在单元素执行器中按 target_ids 过滤对应 ctrl_ids
+    if joint_id_set is not None and not isinstance(actuator, BuiltinPdActuator):
+      target_ids_list = actuator.target_ids.tolist()
+      keep = [idx for idx, jid in enumerate(target_ids_list) if jid in joint_id_set]
+      if not keep:
+        continue
+      ctrl_ids = ctrl_ids[keep]
     # Each target needs one kp draw and one kd draw. For single-element
     # actuators that's len(ctrl_ids) of each; for BuiltinPd the ctrl tensor
     # has 2*N entries but only N independent kp/kd values, so we sample

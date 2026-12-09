@@ -5,8 +5,11 @@ from mjlab.asset_zoo.robots import (
   get_f1_robot_cfg,
 )
 from mjlab.envs import ManagerBasedRlEnvCfg
+from mjlab.envs.mdp import dr
 from mjlab.envs.mdp.actions import JointPositionActionCfg
+from mjlab.managers.event_manager import EventTermCfg
 from mjlab.managers.observation_manager import ObservationGroupCfg
+from mjlab.managers.scene_entity_config import SceneEntityCfg
 from mjlab.sensor import ContactMatch, ContactSensorCfg
 from mjlab.tasks.tracking.mdp import MotionCommandCfg
 from mjlab.tasks.tracking.tracking_env_cfg import make_tracking_env_cfg
@@ -62,6 +65,101 @@ def weichai_f1_29_flat_tracking_env_cfg(
     "asset_cfg"
   ].geom_names = r"^(left|right)_ankle_(pitch|roll)_link_collision_0$"
   cfg.events["base_com"].params["asset_cfg"].body_names = ("lumbar_pitch_link",)
+  # 按真机上身重心失配范围扩充躯干质心偏移：前后 ±4 cm、左右 ±3 cm、上下 ±5 cm
+  cfg.events["base_com"].params["ranges"] = {
+    0: (-0.04, 0.04),
+    1: (-0.03, 0.03),
+    2: (-0.05, 0.05),
+  }
+
+  # F1 4.2 真机鲁棒物理 DR（均为 startup 持久参数，同步接入 SimContext 供 World Model 建模）
+  # play=True 时保持事件注册以对齐 SimContext 维度，但范围收窄到标称单点
+  leg_lumbar_pd_range = (1.0, 1.0) if play else (0.85, 1.15)
+  ankle_pd_range = (1.0, 1.0) if play else (0.70, 1.30)
+  leg_fric_damp_range = (1.0, 1.0) if play else (0.70, 1.30)
+  # pseudo_inertia 的 alpha 对应 mass/inertia 乘以 exp(2*alpha)：[-0.05268, 0.04766] ≈ [0.90, 1.10]
+  mass_alpha_range = (0.0, 0.0) if play else (-0.05268, 0.04766)
+
+  cfg.events["pd_gains_leg_lumbar"] = EventTermCfg(
+    mode="startup",
+    func=dr.pd_gains,
+    params={
+      "asset_cfg": SceneEntityCfg(
+        "robot",
+        joint_names=(
+          r".*_hip_.*_joint$",
+          r".*_knee_pitch_joint$",
+          r"^lumbar_.*_joint$",
+        ),
+      ),
+      "kp_range": leg_lumbar_pd_range,
+      "kd_range": leg_lumbar_pd_range,
+      "operation": "scale",
+    },
+  )
+  cfg.events["pd_gains_ankle"] = EventTermCfg(
+    mode="startup",
+    func=dr.pd_gains,
+    params={
+      "asset_cfg": SceneEntityCfg(
+        "robot",
+        joint_names=(r".*_ankle_(pitch|roll)_joint$",),
+      ),
+      "kp_range": ankle_pd_range,
+      "kd_range": ankle_pd_range,
+      "operation": "scale",
+    },
+  )
+  cfg.events["leg_joint_friction"] = EventTermCfg(
+    mode="startup",
+    func=dr.joint_friction,
+    params={
+      "asset_cfg": SceneEntityCfg(
+        "robot",
+        joint_names=(r".*_(hip|knee|ankle)_.*_joint$",),
+      ),
+      "ranges": leg_fric_damp_range,
+      "operation": "scale",
+    },
+  )
+  cfg.events["leg_joint_damping"] = EventTermCfg(
+    mode="startup",
+    func=dr.joint_damping,
+    params={
+      "asset_cfg": SceneEntityCfg(
+        "robot",
+        joint_names=(r".*_(hip|knee|ankle)_.*_joint$",),
+      ),
+      "ranges": leg_fric_damp_range,
+      "operation": "scale",
+    },
+  )
+  cfg.events["body_mass_scale"] = EventTermCfg(
+    mode="startup",
+    func=dr.pseudo_inertia,
+    params={
+      "asset_cfg": SceneEntityCfg(
+        "robot",
+        body_names=(
+          "base_link",
+          "lumbar_pitch_link",
+          "left_hip_pitch_link",
+          "left_hip_roll_link",
+          "left_hip_yaw_link",
+          "left_knee_pitch_link",
+          "left_ankle_pitch_link",
+          "left_ankle_roll_link",
+          "right_hip_pitch_link",
+          "right_hip_roll_link",
+          "right_hip_yaw_link",
+          "right_knee_pitch_link",
+          "right_ankle_pitch_link",
+          "right_ankle_roll_link",
+        ),
+      ),
+      "alpha_range": mass_alpha_range,
+    },
+  )
 
   cfg.terminations["ee_body_pos"].params["body_names"] = (
     "left_ankle_roll_link",

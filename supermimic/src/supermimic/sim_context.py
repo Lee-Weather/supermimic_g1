@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import math
 import re
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 import torch
@@ -153,6 +155,131 @@ class EncoderBiasSpec(SimContextSpec):
     return env.scene[self._asset_name].data.encoder_bias
 
 
+class PdGainsSpec(SimContextSpec):
+  """按事件读取对应关节的 kp / kd 相对标称值的缩放系数。"""
+
+  def __init__(self, event_name: str) -> None:
+    self.name = event_name
+    self.dim = 0
+    self._ctrl_ids: torch.Tensor | None = None
+    self._default_kp: torch.Tensor | None = None
+    self._default_neg_kd: torch.Tensor | None = None
+
+  def bind(self, env: ManagerBasedRlEnv) -> list[tuple[float, float]]:
+    event_cfg = env.cfg.events.get(self.name)
+    if event_cfg is None:
+      raise RuntimeError(f"PdGainsSpec: no event '{self.name}' on env.cfg.events")
+    params = event_cfg.params
+    asset_cfg = params["asset_cfg"]
+    asset = env.scene[asset_cfg.name]
+    joint_id_set: set[int] | None = None
+    if asset_cfg.joint_names is not None:
+      jids, _ = asset.find_joints(asset_cfg.joint_names)
+      joint_id_set = set(jids)
+
+    ctrl_ids_list: list[int] = []
+    for act in asset.actuators:
+      cids = act.global_ctrl_ids.tolist()
+      if joint_id_set is not None:
+        tids = act.target_ids.tolist()
+        cids = [c for c, j in zip(cids, tids, strict=True) if j in joint_id_set]
+      ctrl_ids_list.extend(cids)
+    if not ctrl_ids_list:
+      raise ValueError(f"PdGainsSpec: '{self.name}' matched zero actuator channels")
+
+    self._ctrl_ids = torch.tensor(ctrl_ids_list, dtype=torch.long, device=env.device)
+    default_gainprm = env.sim.get_default_field("actuator_gainprm").to(env.device)
+    default_biasprm = env.sim.get_default_field("actuator_biasprm").to(env.device)
+    self._default_kp = default_gainprm[self._ctrl_ids, 0].clamp(min=1e-6)
+    self._default_neg_kd = default_biasprm[self._ctrl_ids, 2].clamp(max=-1e-6)
+    n = len(ctrl_ids_list)
+    self.dim = 2 * n
+    kp_range = tuple(params["kp_range"])
+    kd_range = tuple(params["kd_range"])
+    return [kp_range] * n + [kd_range] * n
+
+  def read(self, env: ManagerBasedRlEnv) -> torch.Tensor:
+    if self._ctrl_ids is None or self._default_kp is None or self._default_neg_kd is None:
+      raise RuntimeError(f"PdGainsSpec({self.name}).read() called before bind()")
+    kp_scale = env.sim.model.actuator_gainprm[:, self._ctrl_ids, 0] / self._default_kp
+    kd_scale = env.sim.model.actuator_biasprm[:, self._ctrl_ids, 2] / self._default_neg_kd
+    return torch.cat([kp_scale, kd_scale], dim=-1)
+
+
+class JointScaleFieldSpec(SimContextSpec):
+  """读取关节被动物理场（dof_frictionloss / dof_damping）相对标称值的缩放系数。"""
+
+  def __init__(self, event_name: str, model_field: str) -> None:
+    self.name = event_name
+    self._model_field = model_field
+    self.dim = 0
+    self._dof_ids: torch.Tensor | None = None
+    self._default_vals: torch.Tensor | None = None
+
+  def bind(self, env: ManagerBasedRlEnv) -> list[tuple[float, float]]:
+    event_cfg = env.cfg.events.get(self.name)
+    if event_cfg is None:
+      raise RuntimeError(f"JointScaleFieldSpec: no event '{self.name}' on env.cfg.events")
+    params = event_cfg.params
+    asset_cfg = params["asset_cfg"]
+    asset = env.scene[asset_cfg.name]
+    jids, _ = asset.find_joints(asset_cfg.joint_names)
+    if not jids:
+      raise ValueError(f"JointScaleFieldSpec: '{self.name}' matched zero joints")
+    dof_ids = [int(asset.indexing.joint_v_adr[j].item()) for j in jids]
+    self._dof_ids = torch.tensor(dof_ids, dtype=torch.long, device=env.device)
+    default_field = env.sim.get_default_field(self._model_field).to(env.device)
+    self._default_vals = default_field[self._dof_ids].clamp(min=1e-6)
+    self.dim = len(dof_ids)
+    r = params["ranges"]
+    rng = r[0] if isinstance(r, dict) else tuple(r)
+    return [rng] * self.dim
+
+  def read(self, env: ManagerBasedRlEnv) -> torch.Tensor:
+    if self._dof_ids is None or self._default_vals is None:
+      raise RuntimeError(f"JointScaleFieldSpec({self.name}).read() called before bind()")
+    field = getattr(env.sim.model, self._model_field)
+    return field[:, self._dof_ids] / self._default_vals
+
+
+class BodyMassScaleSpec(SimContextSpec):
+  """读取 dr.pseudo_inertia 或 dr.body_mass 对应的连杆质量缩放系数。"""
+
+  def __init__(self, event_name: str) -> None:
+    self.name = event_name
+    self.dim = 0
+    self._body_ids: torch.Tensor | None = None
+    self._default_mass: torch.Tensor | None = None
+
+  def bind(self, env: ManagerBasedRlEnv) -> list[tuple[float, float]]:
+    event_cfg = env.cfg.events.get(self.name)
+    if event_cfg is None:
+      raise RuntimeError(f"BodyMassScaleSpec: no event '{self.name}' on env.cfg.events")
+    params = event_cfg.params
+    asset_cfg = params["asset_cfg"]
+    asset = env.scene[asset_cfg.name]
+    local_ids, _ = asset.find_bodies(asset_cfg.body_names)
+    if not local_ids:
+      raise ValueError(f"BodyMassScaleSpec: '{self.name}' matched zero bodies")
+    global_ids = [self._global_entity_id(asset, "body", b) for b in local_ids]
+    self._body_ids = torch.tensor(global_ids, dtype=torch.long, device=env.device)
+    default_mass = env.sim.get_default_field("body_mass").to(env.device)
+    self._default_mass = default_mass[self._body_ids].clamp(min=1e-6)
+    self.dim = len(global_ids)
+    if "alpha_range" in params:
+      a_lo, a_hi = params["alpha_range"]
+      rng = (math.exp(2.0 * a_lo), math.exp(2.0 * a_hi))
+    else:
+      r = params["ranges"]
+      rng = r[0] if isinstance(r, dict) else tuple(r)
+    return [rng] * self.dim
+
+  def read(self, env: ManagerBasedRlEnv) -> torch.Tensor:
+    if self._body_ids is None or self._default_mass is None:
+      raise RuntimeError(f"BodyMassScaleSpec({self.name}).read() called before bind()")
+    return env.sim.model.body_mass[:, self._body_ids] / self._default_mass
+
+
 class SimContext(nn.Module):
   def __init__(self, specs: list[SimContextSpec], ranges: list[tuple[float, float]]):
     super().__init__()
@@ -168,12 +295,23 @@ class SimContext(nn.Module):
     Spec order here is the column layout of the normalized context: the replay
     buffer's ``sim_ctx`` field and the Dynamics input.
     """
-    candidates: tuple[type[SimContextSpec], ...] = (
-      FootFrictionSpec,
-      CoMOffsetSpec,
-      EncoderBiasSpec,
+    factories: tuple[tuple[str, Callable[[], SimContextSpec]], ...] = (
+      ("foot_friction", FootFrictionSpec),
+      ("base_com", CoMOffsetSpec),
+      ("encoder_bias", EncoderBiasSpec),
+      ("pd_gains_leg_lumbar", lambda: PdGainsSpec("pd_gains_leg_lumbar")),
+      ("pd_gains_ankle", lambda: PdGainsSpec("pd_gains_ankle")),
+      (
+        "leg_joint_friction",
+        lambda: JointScaleFieldSpec("leg_joint_friction", "dof_frictionloss"),
+      ),
+      (
+        "leg_joint_damping",
+        lambda: JointScaleFieldSpec("leg_joint_damping", "dof_damping"),
+      ),
+      ("body_mass_scale", lambda: BodyMassScaleSpec("body_mass_scale")),
     )
-    specs = [c() for c in candidates if c.name in env.cfg.events]
+    specs = [make() for name, make in factories if name in env.cfg.events]
     if not specs:
       raise RuntimeError(
         "No sim_ctx specs derived from env.cfg.events. "

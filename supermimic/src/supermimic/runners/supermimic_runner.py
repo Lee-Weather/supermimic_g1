@@ -92,6 +92,20 @@ class SuperMimicRunnerCfg:
   ('return' drives mjlab's 'external' mode)."""
   return_sampler: ReturnSamplerCfg = field(default_factory=ReturnSamplerCfg)
 
+  # F1 4.2 真机鲁棒项（IMU 静态偏置与因果延迟仅在 actor_obs='proprio' 时生效）
+  imu_gravity_bias_deg: tuple[float, float] = (3.5, 2.5)
+  """回合级静态重力旋转偏置半宽 (pitch_deg, roll_deg)，对抗前胸 IMU 安装零偏与腰部反算残差。"""
+  imu_gyro_bias_radps: float = 0.03
+  """回合级三轴陀螺仪静态零偏半宽 (rad/s)。"""
+  action_delay_prob: float = 0.5
+  """轨迹级 1 步（20 ms）动作延迟概率（0~1 步因果解耦延迟，不污染 World Model）。"""
+  imagination_push_prob: float = 0.35
+  """World Model 想象 rollout 期间施加单次轻量脉冲推扰的概率（不污染真实仿真 Buffer）。"""
+  imagination_push_lin_vel: float = 0.20
+  """想象期脉冲推扰的水平线速度半宽 Δv_b_xy (m/s)。"""
+  imagination_push_ang_vel: float = 0.25
+  """想象期脉冲推扰的角速度半宽 Δw_b (rad/s)。"""
+
 
 @dataclass
 class WorldModel:
@@ -290,13 +304,81 @@ class SuperMimicRunner:
     self._pending_norm_updates: list[tuple] = []
     self._sim_history: torch.Tensor | None = None
 
+    # 真实仿真采集侧的回合级 IMU 静态偏置与因果延迟状态（仅 proprio 模式启用）
+    proprio = self.cfg.actor_obs == "proprio"
+    self._use_sim_imu_bias = proprio and (
+      self.cfg.imu_gravity_bias_deg[0] > 0.0
+      or self.cfg.imu_gravity_bias_deg[1] > 0.0
+      or self.cfg.imu_gyro_bias_radps > 0.0
+    )
+    self._sim_imu_rot_bias: torch.Tensor | None = None
+    self._sim_imu_gyro_bias: torch.Tensor | None = None
+    self._sim_action_delay_prob = float(self.cfg.action_delay_prob) if proprio else 0.0
+    self._sim_action_delay = torch.zeros(
+      self.env.num_envs, dtype=torch.bool, device=self.device
+    )
+    self._sim_last_policy_action = torch.zeros(
+      (self.env.num_envs, self._num_actions), dtype=torch.float32, device=self.device
+    )
+
+  def _reset_sim_perturbations(self, env_mask: torch.Tensor | None = None) -> None:
+    """初始化或按 env_mask 重采样真实仿真采集侧的 IMU 静态偏置与动作延迟状态。"""
+    num_envs = self.env.num_envs
+    if self._use_sim_imu_bias:
+      rot_new, gyro_new = self._representation.sample_imu_static_bias(
+        num_envs,
+        self.cfg.imu_gravity_bias_deg[0],
+        self.cfg.imu_gravity_bias_deg[1],
+        self.cfg.imu_gyro_bias_radps,
+        device=self.device,
+      )
+      if env_mask is None or self._sim_imu_rot_bias is None or self._sim_imu_gyro_bias is None:
+        self._sim_imu_rot_bias = rot_new
+        self._sim_imu_gyro_bias = gyro_new
+      else:
+        m = env_mask.bool()
+        self._sim_imu_rot_bias = torch.where(
+          m[:, None, None], rot_new, self._sim_imu_rot_bias
+        )
+        self._sim_imu_gyro_bias = torch.where(
+          m[:, None], gyro_new, self._sim_imu_gyro_bias
+        )
+    if self._sim_action_delay_prob > 0.0:
+      delay_new = torch.rand(num_envs, device=self.device) < self._sim_action_delay_prob
+      if env_mask is None:
+        self._sim_action_delay = delay_new
+        self._sim_last_policy_action.zero_()
+      else:
+        m = env_mask.bool()
+        self._sim_action_delay = torch.where(m, delay_new, self._sim_action_delay)
+        self._sim_last_policy_action = torch.where(
+          m[:, None], torch.zeros_like(self._sim_last_policy_action), self._sim_last_policy_action
+        )
+
+  def _align_actor_last_action(self, raw_actor: torch.Tensor) -> torch.Tensor:
+    """开启延迟时将 proprio 末尾的 last_action 对齐为策略自身上一拍发出的动作。"""
+    if self._sim_action_delay_prob <= 0.0:
+      return raw_actor
+    return torch.cat(
+      [raw_actor[..., : -self._num_actions], self._sim_last_policy_action], dim=-1
+    )
+
+  def _corrupt_sim_sensor(self, raw_actor: torch.Tensor) -> torch.Tensor:
+    """对真实仿真 proprio 观测依次注入回合静态 IMU 偏置与逐帧均匀白噪声。"""
+    obs = self._representation.apply_imu_static_bias(
+      raw_actor, self._sim_imu_rot_bias, self._sim_imu_gyro_bias
+    )
+    return self._representation.add_proprio_noise(obs)
+
   def _seed_sim_history(self) -> None:
     """Seed the real-sim obs-history ring with the noised current sensor."""
+    self._reset_sim_perturbations(env_mask=None)
     if self.cfg.history_length == 1:
       return
-    seed = self._representation.add_proprio_noise(
+    raw_actor = self._align_actor_last_action(
       self.env.get_observations()["actor"].to(self.device)
     )
+    seed = self._corrupt_sim_sensor(raw_actor)
     self._sim_history = seed.unsqueeze(1).repeat(1, self.cfg.history_length, 1)
 
   def _collection_history(self, sensor: torch.Tensor) -> torch.Tensor:
@@ -313,7 +395,7 @@ class SuperMimicRunner:
     if self.cfg.history_length == 1:
       return
     assert self._sim_history is not None
-    next_sensor = self._representation.add_proprio_noise(next_actor)
+    next_sensor = self._corrupt_sim_sensor(next_actor)
     shifted = torch.cat([self._sim_history[:, 1:], next_sensor.unsqueeze(1)], dim=1)
     reset = dones.bool().view(-1, 1, 1)
     self._sim_history = torch.where(reset, next_sensor.unsqueeze(1), shifted)
@@ -349,6 +431,7 @@ class SuperMimicRunner:
     curr_states: torch.Tensor,
     actor_td: TensorDict,
     extra_fields: dict[str, torch.Tensor],
+    prev_action_override: torch.Tensor | None = None,
   ) -> tuple[TensorDict, torch.Tensor, torch.Tensor, dict[str, object]]:
     """Step the env, write the transition to the replay buffer and queue
     ``actor_td`` for the actor-normalizer update."""
@@ -356,7 +439,11 @@ class SuperMimicRunner:
     motion_times = motion_cmd.time_steps.clone()
 
     raw_actions = actions.detach().clone()
-    prev_action = self.action_manager.action.clone()
+    prev_action = (
+      prev_action_override.detach().clone()
+      if prev_action_override is not None
+      else self.action_manager.action.clone()
+    )
 
     next_obs, rewards, dones, extras = self.env.step(actions)
 
@@ -461,6 +548,12 @@ class SuperMimicRunner:
       task_specs=self._active_task_specs,
       history_length=self.cfg.history_length,
       termination_softness=self.cfg.termination_softness,
+      imu_gravity_bias_deg=self.cfg.imu_gravity_bias_deg,
+      imu_gyro_bias_radps=self.cfg.imu_gyro_bias_radps,
+      action_delay_prob=self.cfg.action_delay_prob,
+      imagination_push_prob=self.cfg.imagination_push_prob,
+      imagination_push_lin_vel=self.cfg.imagination_push_lin_vel,
+      imagination_push_ang_vel=self.cfg.imagination_push_ang_vel,
     )
     if torch.cuda.is_available():
       self.wm_env.step = torch.compile(self.wm_env.step)
@@ -486,13 +579,16 @@ class SuperMimicRunner:
     sim_ctx: torch.Tensor,
   ) -> TensorDict:
     proprio = self.cfg.actor_obs == "proprio"
-    sensor = self._representation.compute_actor_sensor(
-      rep_state,
-      sim_ctx,
-      aux_state=aux_state,
-      sim_actor_obs=sim_actor_obs if proprio else None,
-      noisy=proprio,
-    )
+    if proprio and self.cfg.history_length == 1:
+      sensor = self._corrupt_sim_sensor(sim_actor_obs)
+    else:
+      sensor = self._representation.compute_actor_sensor(
+        rep_state,
+        sim_ctx,
+        aux_state=aux_state,
+        sim_actor_obs=sim_actor_obs if proprio else None,
+        noisy=proprio,
+      )
     goals = {
       ts.name: ts.extract_training_goal(self.motion, motion_times, aux_state)
       for ts in self._active_task_specs
@@ -527,7 +623,7 @@ class SuperMimicRunner:
     with torch.inference_mode():
       obs = self.env.get_observations()
       curr_states = obs["full_state"].to(self.device)
-      sim_actor_obs = obs["actor"].to(self.device)
+      sim_actor_obs = self._align_actor_last_action(obs["actor"].to(self.device))
 
       # Pre-step frames; env.step() advances time_steps in place.
       motion_times = self.motion_cmd.time_steps.to(self.device).clone()
@@ -540,18 +636,33 @@ class SuperMimicRunner:
       )
 
       actions = self.policy_learner.actor(actor_td)
+      # 因果延迟：送入物理引擎与 ReplayBuffer['action'] 的是实际生效动作 exec_actions
+      if self._sim_action_delay_prob > 0.0:
+        prev_policy_action = self._sim_last_policy_action.clone()
+        exec_actions = torch.where(
+          self._sim_action_delay[:, None], prev_policy_action, actions
+        )
+      else:
+        prev_policy_action = None
+        exec_actions = actions
 
       extra_fields = {"sim_ctx": sim_ctx}
       if self._stores_actor_obs:
         extra_fields["actor_obs"] = sim_actor_obs
 
       next_obs, rewards, dones, extras = self._step_and_store(
-        actions,
+        exec_actions,
         curr_states,
         actor_td=actor_td,
         extra_fields=extra_fields,
+        prev_action_override=prev_policy_action,
       )
-      self._advance_sim_history(next_obs["actor"].to(self.device), dones)
+      if self._sim_action_delay_prob > 0.0:
+        self._sim_last_policy_action = actions.detach().clone()
+      # 对本步 reset 的环境重采样回合级静态 IMU 偏置与动作延迟，并清零其 last_policy_action
+      self._reset_sim_perturbations(env_mask=dones)
+      next_actor = self._align_actor_last_action(next_obs["actor"].to(self.device))
+      self._advance_sim_history(next_actor, dones)
       terminated = self.env.unwrapped.termination_manager.terminated
       self.logger.process_env_step(rewards, terminated, extras)
 

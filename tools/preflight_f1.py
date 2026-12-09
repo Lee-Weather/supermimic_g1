@@ -207,6 +207,43 @@ def main() -> int:
   root_z = robot.data.root_link_pos_w[:, 2]
   print(f"  root height after {args.steps} steps: {root_z.tolist()}")
 
+  # ---------------- 5. F1 4.2 DR / SimContext / 约束绑定校验 ----------------
+  from supermimic.representations import create_representation
+  from supermimic.sim_context import SimContext
+
+  sim_ctx = SimContext.from_env(env)
+  ctx_vals = sim_ctx.read(env)
+  spec_names = [s.name for s in sim_ctx.specs]
+  print(f"  SimContext: {sim_ctx.output_dim} dim, specs={spec_names}")
+  expected_specs = [
+    "foot_friction",
+    "base_com",
+    "encoder_bias",
+    "pd_gains_leg_lumbar",
+    "pd_gains_ankle",
+    "leg_joint_friction",
+    "leg_joint_damping",
+    "body_mass_scale",
+  ]
+  check("dr", spec_names == expected_specs, f"sim_ctx specs={spec_names}")
+  check("dr", sim_ctx.output_dim == 101, f"sim_ctx output_dim={sim_ctx.output_dim} (expect 101)")
+  check(
+    "dr",
+    bool(torch.isfinite(ctx_vals).all()),
+    f"sim_ctx finite, range=[{float(ctx_vals.min()):.3f}, {float(ctx_vals.max()):.3f}]",
+  )
+
+  default_q = robot.data.default_joint_pos[0].to(args.device)
+  rep = create_representation(
+    "gencoord", FULL_STATE_DIM, 29, env.step_dt, env.cfg.decimation, default_q, "proprio"
+  ).to(args.device)
+  rep.bind(env, sim_ctx)
+  check(
+    "dr",
+    rep._f1_constraint_indices is not None and len(rep._f1_constraint_indices) == 6,
+    f"F1 hardware constraint indices bound: {rep._f1_constraint_indices}",
+  )
+
   # ---------------- summary ----------------
   print("\n=== preflight ===")
   for stage, line in checks:

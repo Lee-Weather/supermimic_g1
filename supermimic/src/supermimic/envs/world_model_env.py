@@ -38,12 +38,40 @@ class WorldModelEnv:
     task_specs: list[TaskSpec],
     history_length: int,
     termination_softness: float,
+    imu_gravity_bias_deg: tuple[float, float] = (0.0, 0.0),
+    imu_gyro_bias_radps: float = 0.0,
+    action_delay_prob: float = 0.0,
+    imagination_push_prob: float = 0.0,
+    imagination_push_lin_vel: float = 0.20,
+    imagination_push_ang_vel: float = 0.25,
   ) -> None:
     assert task_specs[0].name == "motion", "task_specs[0] must be the motion task"
     self.dynamics = dynamics
     self.representation = representation
     self.task_specs = task_specs
     self.history_length = history_length
+    self._imu_pitch_bias_deg = float(imu_gravity_bias_deg[0])
+    self._imu_roll_bias_deg = float(imu_gravity_bias_deg[1])
+    self._imu_gyro_bias_radps = float(imu_gyro_bias_radps)
+    self._use_imu_static_bias = (
+      representation.actor_obs_mode == "proprio"
+      and (
+        self._imu_pitch_bias_deg > 0.0
+        or self._imu_roll_bias_deg > 0.0
+        or self._imu_gyro_bias_radps > 0.0
+      )
+    )
+    self._action_delay_prob = (
+      float(action_delay_prob) if representation.actor_obs_mode == "proprio" else 0.0
+    )
+    self._push_prob = float(imagination_push_prob)
+    self._push_lin_vel = float(imagination_push_lin_vel)
+    self._push_ang_vel = float(imagination_push_ang_vel)
+    # 仅 gencoord 的 rep_state 布局为 [z(1), g_b(3), v_b(3), w_b(3), qj(N), vj(N)]
+    self._use_imagination_push = (
+      self._push_prob > 0.0
+      and representation.rep_state_dim == 10 + 2 * representation.num_joints
+    )
 
     # Analytic per-step reward ceiling: positive tracking-reward weights, dt-scaled.
     self.max_step_reward = env.unwrapped.step_dt * sum(
@@ -67,12 +95,39 @@ class WorldModelEnv:
   def reset(self, batch: TensorDict) -> TensorDict:
     """Reset state, goals and sensor history to ``batch``."""
     full_states = batch["state"]
+    B = full_states.shape[0]
+    dev = full_states.device
+    dtype = full_states.dtype
     self.aux_state = self.representation.extract_aux_state(full_states).detach()
     self.rep_state = self.representation.represent(full_states).detach()
     self.joint_state = self.representation.joint_state(self.rep_state)
     # Raw policy outputs (pre-scale/offset). Dynamics handles the transform;
     # the reward path consumes these directly.
     self.last_actions = batch["prev_action"].detach()
+    self._delayed_action = self.last_actions
+    if self._action_delay_prob > 0.0:
+      self._rollout_delay: torch.Tensor | None = (
+        torch.rand(B, device=dev) < self._action_delay_prob
+      )
+    else:
+      self._rollout_delay = None
+    if self._use_imu_static_bias:
+      self._imu_rot_bias, self._imu_gyro_bias = self.representation.sample_imu_static_bias(
+        B,
+        self._imu_pitch_bias_deg,
+        self._imu_roll_bias_deg,
+        self._imu_gyro_bias_radps,
+        device=dev,
+        dtype=dtype,
+      )
+    else:
+      self._imu_rot_bias = None
+      self._imu_gyro_bias = None
+    if self._use_imagination_push:
+      # 每次 32 步想象 rollout 最多触发一次脉冲速度推扰，避开首尾以留出恢复窗口
+      self._push_step = torch.randint(4, 24, (B,), device=dev)
+      self._push_active = torch.rand(B, device=dev) < self._push_prob
+      self._step_idx = torch.zeros((), dtype=torch.long, device=dev)
     self.sim_ctx = batch["sim_ctx"]
     self.motion_times = batch["motion_time"]
     self._update_goal()
@@ -86,9 +141,37 @@ class WorldModelEnv:
   ) -> tuple[TensorDict, torch.Tensor, torch.Tensor]:
     """Advance one step. Termination and reward score the post-step state against
     the pre-step reference frame, as the simulator does before advancing the clip."""
+    # 因果干净的 0~1 步动作延迟：Dynamics 吃实际生效动作，Actor 记忆策略发出动作
+    if self._rollout_delay is not None:
+      exec_actions = torch.where(
+        self._rollout_delay.unsqueeze(-1), self._delayed_action, actions
+      )
+      self._delayed_action = actions
+    else:
+      exec_actions = actions
     self.aux_state, self.rep_state = self.dynamics(
-      self.rep_state, actions, self.aux_state, self.sim_ctx
+      self.rep_state, exec_actions, self.aux_state, self.sim_ctx
     )
+    if self._use_imagination_push:
+      self._step_idx = self._step_idx + 1
+      hit = (self._push_active & (self._step_idx == self._push_step)).to(
+        self.rep_state.dtype
+      ).unsqueeze(-1)
+      dv_xy = (
+        torch.rand(self.rep_state.shape[0], 2, device=self.rep_state.device, dtype=self.rep_state.dtype)
+        * 2.0
+        - 1.0
+      ) * self._push_lin_vel
+      dw = (
+        torch.rand(self.rep_state.shape[0], 3, device=self.rep_state.device, dtype=self.rep_state.dtype)
+        * 2.0
+        - 1.0
+      ) * self._push_ang_vel
+      zero_head = torch.zeros_like(self.rep_state[..., :4])
+      zero_vz = torch.zeros_like(self.rep_state[..., 6:7])
+      zero_tail = torch.zeros_like(self.rep_state[..., 10:])
+      push_delta = torch.cat([zero_head, dv_xy, zero_vz, dw, zero_tail], dim=-1) * hit
+      self.rep_state = self.rep_state + push_delta
     self.joint_state = self.representation.joint_state(self.rep_state)
     term_prob = self._compute_term_prob(self.aux_state, *self._ref_body_state[:2])
     rewards = self.representation.compute_wm_reward_from_reference(
@@ -113,14 +196,20 @@ class WorldModelEnv:
 
   def _synth_sensor(self) -> torch.Tensor:
     """Synthesize the actor's sensor from the current WM state."""
-    return self.representation.compute_actor_sensor(
+    sensor = self.representation.compute_actor_sensor(
       self.rep_state,
       self.sim_ctx,
       aux_state=self.aux_state,
       joint_state=self.joint_state,
       last_action=self.last_actions,
-      noisy=True,
+      noisy=False,
     )
+    if self.representation.actor_obs_mode == "proprio":
+      sensor = self.representation.apply_imu_static_bias(
+        sensor, self._imu_rot_bias, self._imu_gyro_bias
+      )
+      sensor = self.representation.add_proprio_noise(sensor)
+    return sensor
 
   def get_observations(self) -> TensorDict:
     history = self._latest_sensor.unsqueeze(1)
@@ -176,7 +265,10 @@ class WorldModelEnv:
     """Noise the sampled predecessor window; clamp-padded slots (before the
     episode start) share the oldest real frame's single noise realization, the
     way the real-sim ring's reset padding does."""
-    noisy = self.representation.add_proprio_noise(batch["sensor_window"][:, :-1])
+    past = self.representation.apply_imu_static_bias(
+      batch["sensor_window"][:, :-1], self._imu_rot_bias, self._imu_gyro_bias
+    )
+    noisy = self.representation.add_proprio_noise(past)
     pad = batch["pad_mask"][:, :-1]  # padding is a leading run (sample_causal)
     first_real = (~pad).int().argmax(dim=1)
     shared = noisy[torch.arange(len(noisy), device=noisy.device), first_real]

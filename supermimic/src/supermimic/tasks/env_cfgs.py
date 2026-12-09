@@ -187,10 +187,19 @@ def _apply_gencoord(
   # Add goal observation group
   cfg.observations["goal"] = _goal_obs_group()
 
+  # 仅保留可由 SimContext 解释的持久物理/零偏 DR，屏蔽随机外推 push_robot 以防污染 World Model
+  _SIM_CONTEXT_EVENTS = {
+    "foot_friction",
+    "base_com",
+    "encoder_bias",
+    "pd_gains_leg_lumbar",
+    "pd_gains_ankle",
+    "leg_joint_friction",
+    "leg_joint_damping",
+    "body_mass_scale",
+  }
   cfg.events = {
-    name: term
-    for name, term in cfg.events.items()
-    if name in {"foot_friction", "base_com", "encoder_bias"}
+    name: term for name, term in cfg.events.items() if name in _SIM_CONTEXT_EVENTS
   }
 
   cfg.rewards.pop("self_collisions", None)

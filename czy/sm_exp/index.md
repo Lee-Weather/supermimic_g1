@@ -13,14 +13,17 @@ G1 时代的历史见 `../../archive/g1_supermimic_archive.md`，不在此重写
 | [exp_sm_f1_2.1](exp_sm_f1.md#exp_sm_f1_2_1) | 2026-12-01 | 同 97 条集与 `ls_iterations=40`，回调 `1024 envs × 50k` 防容器强杀（每日志 200 轮存盘） | 已测试 | **达标**（6/6 零摔倒，`err_body 1.7–3.1cm`，人工验收通过） | `TASK_20261201_194`（回放 `TASK_20261201_215`） | limxeea21ezy989z@maxxspace.com | `f1@ae324d3`（回放 `e40aabf`） |
 | [exp_sm_f1_3](exp_sm_f1.md#exp_sm_f1_3) | 2026-12-01 | F1 速度控制多任务（`motion 0.5 / velocity 0.5`，`conservative` 范围，1024 envs × 80k） | 已测试 | **部分达标**（9/9 零摔倒，站/前进/转向/走转极准；后退与侧移因边界 clamp 堆积过冲 1.7–2.7×） | `TASK_20261201_233`（回放 `TASK_20261202_058`） | limxeea46n37enkn@maxxspace.com | `f1@482d830`（回放 `4d1b415`） |
 | [exp_sm_f1_4](exp_sm_f1.md#exp_sm_f1_4) | 2026-12-02 | `walk_pure_v0`（80 条纯净集）+ 第一层真机辨识参数 + `f1_walk` 放宽三轴速度范围，双槽位 1024 × 80k | 已测试 | **达标（待人工审片落签）**：24/24 本地闭环零摔倒，后退/侧移过冲彻底根治（`-0.3→-0.29`, `-0.6→-0.60`, `±0.4→+0.44/-0.41`, `+1.0→+1.00`） | `TASK_20261202_517`（本地闭环验收） | limxeea46n37enkn@maxxspace.com | `f1@fa444d4` |
+| [exp_sm_f1_4.1](exp_sm_f1.md#exp_sm_f1_4_1) | 2026-12-04 | `walk_pure_v0.1`（103 条慢走增强集）+ **第一层真机参数辨识** + 收紧 `f1_walk` 命令噪声 `(0.08,0.05,0.20)`，双槽位 1024 × 80k | 已测试 | **达标（待人工审片）**：19/19 本地闭环零摔倒；`0.20→+0.209`、`0.40→+0.366`、`0.60→+0.555`、`0.80→+0.786` 慢走线性度彻底打通 | `TASK_20261204_125`（前次 `823` 卡死、`1070` 平台归档故障） | limx116faqryiwoj@euploading.com | `f1@50bc917` |
+| [exp_sm_f1_4.1r](exp_sm_f1.md#exp_sm_f1_4_1r) | 2026-12-04 | **真机观测模式（`proprio`，`H=5`，彻底去掉 `z`/`v_b`）** + `walk_pure_v0.1` + 第一层真机辨识 + 低噪声 `f1_walk`，双槽位 1024 × 80k | 已测试（含真机实测） | **达标（真机跑通）**：本地 19/19 零摔倒、`err_joint=0.3451` 创新低；真机 `real_data128` Run 2（20 s 前进减速）与 Run 6（17.2 s 双向转向）零摔倒，暴露初始 pitch 偏置与脚踝/腰部边界问题 | `TASK_20261204_126`（前次 `1069` 平台未归档模型） | limx116faqryiwoj@euploading.com | `f1@50bc917` |
+| [exp_sm_f1_4.2](exp_sm_f1.md#exp_sm_f1_4_2) | 2026-12-09 | **硬地面真机鲁棒版**：5 项物理 DR + `SimContext 101D` + 脚踝耦合/腰部可微软约束 + 回合 IMU 静态偏置 + 因果 `0~1` 步延迟 + 想象期抗推 + `vy` 噪声 `0.03` | 代码完成（本地 7/7 单测 PASS，待训练） | 待训练与闭环验收 | 待提交 | 待选（`limx116faqryiwoj` 余 ~21 元） | 待提交 |
 
 ## 账号与项目
 
 | 项 | 值 |
 |---|---|
 | 平台 | Flux / Gradmotion（`https://internal.limxdynamics.com/dev-api`） |
-| 账号 | `limxeea21ezy989z@maxxspace.com`（`exp_sm_f1_1`–`2.1`，余 ~5.2 元）；`limxeea46n37enkn@maxxspace.com`（`exp_sm_f1_3` 起，新满额 50 元） |
-| 项目 | `PRO_20261127_003`（旧账号“G1 ASE HLC”）；`PRO_20261201_032`（新账号“F1 SuperMimic”） |
+| 账号 | `limxeea21ezy989z@maxxspace.com`（`exp_sm_f1_1`–`2.1`，余 ~5.2 元）；`limxeea46n37enkn@maxxspace.com`（`exp_sm_f1_3`–`4`）；`limx11672os84ufj@euploading.com`（12-03 平台故障）；`limx116faqryiwoj@euploading.com`（12-04 `4.1` / `4.1r` 重跑，满额 50 元） |
+| 项目 | `PRO_20261127_003`（`limxeea21ezy989z`）；`PRO_20261201_032`（`limxeea46n37enkn`）；`PRO_20261203_049`（`limx11672os84ufj`）；`PRO_20261204_010`（`limx116faqryiwoj`“F1 SuperMimic”） |
 | 算力 | `ESKU000001` = 1×4090D 24G / 5.76 单位/h，`gpuNum=1` |
 | 镜像 | `BJX00000093` / `V000136`（Ubuntu 24.04 系，裸机；bootstrap 自建 Python 3.13 venv） |
 | 代码 | `https://github.com/Lee-Weather/supermimic_g1.git`，分支 `f1`；`main` 保持 G1 原样 |
@@ -37,6 +40,8 @@ G1 时代的历史见 `../../archive/g1_supermimic_archive.md`，不在此重写
 | `482d830` | `exp_sm_f1_2.1` 达标落签（用作 `exp_sm_f1_3` 训练基线） | 2 文件 |
 | `4d1b415` | 归档 `models/f1_walk_velocity_80k_20261201/` 与速度回放脚本更新 | 6 文件 |
 | `fa444d4` | 新增 `walk_pure_v0`（80 条纯净集）、第一层真机辨识 PD/摩擦/阻尼、`f1_walk` 速度范围及本地回放/审片工具 | 90 文件 / ~16 MB |
+| `5f9b529` | 新增 `walk_pure_v0.1`（103 条 = 80+17+6 慢走增强纯净集）、收紧 `f1_walk` 命令噪声至 `(0.08,0.05,0.20)` | 116 文件 |
+| `50bc917` | `cloud/launch.py`、`bootstrap.sh` 与本地回放器补齐真机 `proprio + history_length` 模式；同步新增二阶段 `run_plus_v0.1`（47 条） | 56 文件 |
 
 ## 共享说明
 

@@ -264,6 +264,7 @@ class StateRepresentation(nn.Module, ABC):
   }
 
   substep_coeff: float = 1.0
+  _f1_constraint_indices: tuple[int, int, int, int, int, int] | None = None
 
   # ------------------------------------------------------------------
   # Abstract methods (must be implemented by subclasses)
@@ -301,7 +302,22 @@ class StateRepresentation(nn.Module, ABC):
 
   def bind(self, env: ManagerBasedRlEnv, sim_context: SimContext) -> None:
     """Resolve env-dependent state needed by the reward and the proprio sensor."""
-    self._soft_joint_pos_limits = env.scene["robot"].data.soft_joint_pos_limits[0]
+    robot = env.scene["robot"]
+    self._soft_joint_pos_limits = robot.data.soft_joint_pos_limits[0]
+    # 仅在 F1-29 关节集合完整存在时启用并联脚踝耦合包络与腰部软边界可微惩罚
+    joint_names = list(robot.joint_names)
+    f1_req = (
+      "left_ankle_pitch_joint",
+      "left_ankle_roll_joint",
+      "right_ankle_pitch_joint",
+      "right_ankle_roll_joint",
+      "lumbar_roll_joint",
+      "lumbar_pitch_joint",
+    )
+    if all(name in joint_names for name in f1_req):
+      self._f1_constraint_indices = tuple(joint_names.index(n) for n in f1_req)  # type: ignore[assignment]
+    else:
+      self._f1_constraint_indices = None
 
   @abstractmethod
   def joint_state(self, rep_state: torch.Tensor) -> torch.Tensor:
@@ -342,6 +358,68 @@ class StateRepresentation(nn.Module, ABC):
     """Add per-dim uniform proprio jitter — the single noise site shared by the
     synthesized sensor and the real-sim / imagination history rings."""
     return obs + ((torch.rand_like(obs) * 2 - 1) * self._proprio_noise_bounds).detach()
+
+  @staticmethod
+  def sample_imu_static_bias(
+    batch_size: int,
+    pitch_deg: float,
+    roll_deg: float,
+    gyro_bias_radps: float,
+    device: torch.device | str,
+    dtype: torch.dtype = torch.float32,
+  ) -> tuple[torch.Tensor, torch.Tensor]:
+    """采样回合级静态 IMU 安装倾角偏置矩阵 (B, 3, 3) 与陀螺仪静态零偏 (B, 3)。"""
+    pitch = (torch.rand(batch_size, device=device, dtype=dtype) * 2.0 - 1.0) * math.radians(
+      pitch_deg
+    )
+    roll = (torch.rand(batch_size, device=device, dtype=dtype) * 2.0 - 1.0) * math.radians(
+      roll_deg
+    )
+    cp, sp = torch.cos(pitch), torch.sin(pitch)
+    cr, sr = torch.cos(roll), torch.sin(roll)
+    zero = torch.zeros_like(cp)
+    one = torch.ones_like(cp)
+    # R = R_y(pitch) @ R_x(roll)，严格正交以保持单位重力向量模长不变
+    ry = torch.stack(
+      [
+        torch.stack([cp, zero, sp], dim=-1),
+        torch.stack([zero, one, zero], dim=-1),
+        torch.stack([-sp, zero, cp], dim=-1),
+      ],
+      dim=-2,
+    )
+    rx = torch.stack(
+      [
+        torch.stack([one, zero, zero], dim=-1),
+        torch.stack([zero, cr, -sr], dim=-1),
+        torch.stack([zero, sr, cr], dim=-1),
+      ],
+      dim=-2,
+    )
+    rot_bias = torch.bmm(ry, rx)
+    gyro_bias = (
+      torch.rand(batch_size, 3, device=device, dtype=dtype) * 2.0 - 1.0
+    ) * gyro_bias_radps
+    return rot_bias, gyro_bias
+
+  @staticmethod
+  def apply_imu_static_bias(
+    obs: torch.Tensor,
+    rot_bias: torch.Tensor | None,
+    gyro_bias: torch.Tensor | None,
+  ) -> torch.Tensor:
+    """将回合级静态重力旋转偏置与陀螺仪零偏施加到 proprio 观测的前 6 维。"""
+    if rot_bias is None or gyro_bias is None:
+      return obs
+    if obs.ndim == 2:
+      g_b = torch.bmm(rot_bias, obs[:, :3].unsqueeze(-1)).squeeze(-1)
+      w_b = obs[:, 3:6] + gyro_bias
+    elif obs.ndim == 3:
+      g_b = torch.einsum("bij,bhj->bhi", rot_bias, obs[..., :3])
+      w_b = obs[..., 3:6] + gyro_bias.unsqueeze(1)
+    else:
+      raise ValueError(f"apply_imu_static_bias expects 2D or 3D obs, got shape {obs.shape}")
+    return torch.cat([g_b, w_b, obs[..., 6:]], dim=-1)
 
   def compute_actor_sensor(
     self,
@@ -437,6 +515,7 @@ class StateRepresentation(nn.Module, ABC):
       target_body_ang_vel_w,
       self._soft_joint_pos_limits,
       self.dt,
+      f1_constraint_indices=self._f1_constraint_indices,
     )
 
   @abstractmethod

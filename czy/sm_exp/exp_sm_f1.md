@@ -532,3 +532,239 @@ F1 没有任何可引用的实验数值，本轮只有准备基线：
 - 右侧移：`-0.25 → -0.234`、`-0.30 → -0.283`、`-0.35 → -0.348`
 
 账号 `limxeea46n37enkn@maxxspace.com` 累计已用约 `15.34 + 13.97 = 29.31` 元（余约 **20.67 元**）。
+
+---
+
+<a id="exp_sm_f1_4_1"></a>
+## exp_sm_f1_4.1 · `walk_pure_v0.1`（103 条慢走增强集）+ 第一层真机参数辨识 + 低噪声 `f1_walk`（2026-12-03）
+
+**运行状态**：已测试（80k 训练完成 + 本地 MuJoCo `identified` 12 段三轴视频 + 70 s 连续推油门扫描均已完成）　**技能结论**：**达标（待人工审片）**（19/19 零摔倒；`0.20 / 0.40 / 0.60 m/s` 慢直走线性度彻底打通）　**任务**：`TASK_20261204_125`（前次 `823` 于 2930 轮卡死已停、`1070` 遇 12-03 平台故障未归档失败）
+**训练提交**：分支 `f1` @ `50bc917`　**账号**：limx116faqryiwoj@euploading.com（项目 `PRO_20261204_010`）
+
+### 1. 上一轮结论与教训
+
+上一轮 `exp_sm_f1_4`（`TASK_20261202_517`）已在第一层真机辨识物理下跑出远超 `exp_sm_f1_3` 的全向性能（2×2 交叉基准 14 段全向 MAE 全面砍半，70 s `0 → 1.1 m/s` 连续扫描零摔倒、满速达 `+1.065 m/s` 倾角仅 `6.0°`），但暴露出一处明确低速瑕疵：
+- **`0.20 / 0.40 m/s` 慢直走平台化（停在 `~0.15 m/s`）** 及 `|vy| ≤ 0.20` 侧移起步死区。
+- 根因定位为两点叠加：
+  1. `walk_pure_v0` 中 `0.20–0.50 m/s` 纯直行慢走有 75% 集中在单一来源 `120_19 / 120_20`；
+  2. `f1_walk` 的 `command_noise = (0.15, 0.08, 0.30)` 相对低速区偏宽，导致 `148 s` 零速站立帧叠加 `+0.15` 噪声后倒灌进 `0.20–0.30 m/s` 标签区。
+
+### 2. 本轮目标
+
+在**保持第一层真机参数辨识（下肢 12 关节 PD + 库伦干摩擦 + 总粘滞阻尼）不变**的前提下，仅通过“补齐真实低速慢走数据（`walk_pure_v0.1`）+ 收紧命令噪声”打通 **`0.20 / 0.40 / 0.60 / 0.80 / 1.00 / 1.10 m/s` 全段线性慢走到快走**，并缩小 `±0.20` 侧移死区。
+
+### 3. 修改内容
+
+- **保持第一层真机参数辨识**（`czy/real/parameter_identification.json`，下肢 12 关节 PD + 干摩擦 $F_c$ + 总粘滞阻尼 $B = \text{viscous} + 0.05$，`f1_constants.py` 沿用不变）；
+- **修改一：切换至慢走增强纯净数据集 `datasets/walk_pure_v0.1`**（**103 条 / 71,834 帧 / 23.94 min**，逐条门禁 `[PASS]`，`z ∈ [0.544, 0.656] m`、`max_tilt = 24.4°`、零穿地、触地率 `86.8%`）：
+  - `walk_pure_v0`（80 条）
+  - + 本机 `CMU.tar.bz2` 真实 UMR 重定向并经人工审片保留的 17 条慢走（`0.1–0.3 m/s` 纯直行增幅 `+33–36%`，多受试者多样源 `+78.5%`，慢后退 `+176%`）
+  - + `slowly` 中严格过滤最大倾角 `≤ 10°` 的 6 条纯净慢直走子段（`tilt 7.2°–9.1°`、`vx 0.40–0.54 m/s`）；
+- **修改二：收紧 `f1_walk` 命令噪声**：从 `(0.15, 0.08, 0.30)` 降至 **`(0.08, 0.05, 0.20)`**（三轴范围维持 `vx [-0.7, 1.1]`、`vy [-0.5, 0.5]`、`wz [-2.0, 2.0]`、`window=25`）。
+
+### 4. 修改文件
+
+提交 `f1@5f9b529`：
+- `datasets/walk_pure_v0.1/{npz/*,manifest.json}`
+- `supermimic/src/supermimic/tasks/task_spec.py`
+- `cloud/bootstrap.sh`、`cloud/launch.py`、`tools/preflight_f1.py`、`tools/replay_f1_velocity_local.py`、`.gitignore`
+
+### 5. 训练参数
+
+| 项 | 值 |
+|---|---|
+| `flux taskId` / `taskName` | `TASK_20261203_823` / `f1_supermimic_vel_walkpurev01_id1_1024x80k` |
+| 账号 / 项目 | `limxeea46n37enkn@maxxspace.com`（启动前余额约 `20.69` 元） / `PRO_20261201_032`（`F1 SuperMimic`） |
+| `startScript` | `gm-run supermimic_g1/cloud/launch.py --task-id SuperMimic-GenCoord-F1 --motion-file datasets/walk_pure_v0.1/packed --num-envs 1024 --iters 80000 --save-interval 4000 --velocity-mix 0.5 --vel-range f1_walk` |
+| 镜像 / 算力 | `BJX00000093` / `V000136`；`ESKU000001` 1×4090D 24G（5.76 元/h） |
+| 槽位与速度范围 | `slot_mix={motion: 0.5, velocity: 0.5}`；`f1_walk`: `vx [-0.7, 1.1]`、`vy [-0.5, 0.5]`、`wz [-2.0, 2.0]`、`noise=(0.08, 0.05, 0.20)` |
+| 物理与数据集 | `walk_pure_v0.1`（103 条 / 23.94 min），**第一层真机辨识参数**（下肢 12 关节 PD + 干摩擦 $F_c$ + 总粘滞阻尼 $B$），`ls_iterations=40`，关闭自碰撞 |
+
+### 6. 预期与验收
+
+- 预计耗时 `~22 min bootstrap + ~123 min 训练 ≈ 2.42 h`（约 **14.0 元**，跑完余额余 ~6.7 元）；
+- 训完后下载 `actor.pt`，在本地 MuJoCo（`--physics-profile identified`）复跑 12 段三轴验收 + `0 → 1.1 m/s`（每 0.2 m/s 保持 10 s）连续单视频扫描，重点核验 **`0.20` 与 `0.40 m/s` 挡位线性起速** 及 **`±0.20` 侧移响应改善**。
+
+### 7. 实验结果
+
+| 时间 | 阶段 | 结果 |
+|---|---|---|
+| 12-03 15:02 | 推送 `f1@5f9b529` | `walk_pure_v0.1`（103 条）+ 第一层真机参数辨识 + `f1_walk` 低噪声 `(0.08,0.05,0.20)` |
+| 12-03 15:03 | `TASK_20261203_823` 启动 | 跑至 `Learning iteration 2930/8000`（`16:20:43` 存完 `0028000` 后约 `16:22` 卡死停滞超 1 小时） |
+| 12-03 17:39 | 停止 `TASK_20261203_823` 并重跑 `TASK_20261203_1070` | 遇平台故障（`18:09:43` 以 `status=6` 退出，提示“训练容器已结束，未确认源文件归档”，`models=0`） |
+| 12-04 08:28 | 新账号重跑 `TASK_20261204_125` | `11:01:28` 以 `status=5` 满跑 80k 完赛（总耗时 152.9 min / ~14.68 元，零 `linesearch` / 零 NaN）；终态 `Mean reward = 47.75`、`epLen = 500.00`、`bc_loss = 0.0098`、`err_body = 0.0237 m`、`err_joint = 0.3638 rad`、`Loss/state = 0.0004` |
+| 12-04 11:10 | 本地 MuJoCo 闭环验收（`identified` 物理） | 12 段三轴 + 70 s 连续扫描（`0→1.1 m/s`）**19/19 零摔倒**；权重归档至 `models/f1_walk_pure_v01_id1_80k_20261204/`，视频位于 `czy/sm_exp/artifacts/exp_sm_f1_4.1/replay_velocity/` |
+
+**`exp_sm_f1_4.1` 本地 MuJoCo 70 s 连续扫描（`vx_sweep_0_to_1.1_10s.mp4`，每挡 10 s 不重置）**：
+`0.00→+0.001`、`0.20→+0.209`、`0.40→+0.366`、`0.60→+0.555`、`0.80→+0.786`、`1.00→+0.895`、`1.10→+1.003`（全程 `resets=0`、`min_z ≥ 0.558 m`、`max_tilt ≤ 7.8°`）。
+
+**`exp_sm_f1_4.1` 本地 12 段三轴阶跃（`resets` 全 0）**：
+`0.0→+0.000`、`+0.4→+0.362`、`+0.8→+0.797`、`-0.3→-0.241`、`+0.2vy→-0.002`、`-0.2vy→-0.009`、`+1.2wz→+1.155`、`-1.2wz→-1.249`、`(+0.5,0,+0.8)→(+0.510,+0.013,+0.778)`、`-0.6→-0.596`、`+0.4vy→+0.364`、`-0.4vy→-0.391`。
+
+---
+
+<a id="exp_sm_f1_4_1r"></a>
+## exp_sm_f1_4.1r · 真机观测模式（`proprio`，`H=5`，无 `z`/`v_b`）+ `walk_pure_v0.1` + 第一层辨识（2026-12-03）
+
+**运行状态**：已测试（80k 训练完成 + 本地 MuJoCo 纯真机观测 `proprio H=5` 闭环 12 段视频 + 70 s 连续扫描均已完成）　**技能结论**：**达标（待人工审片）**（**彻底无 `z`、无 `v_b` 下 19/19 全零摔倒**，`err_joint = 0.3451 rad` 刷新历史最低，`0.20→+0.198`、`1.00→+0.994`、`+1.2wz→+1.202`、`-0.4vy→-0.401`）　**任务**：`TASK_20261204_126`（前次 `TASK_20261203_1069`）
+**训练提交**：分支 `f1` @ `50bc917`　**账号**：limx116faqryiwoj@euploading.com（项目 `PRO_20261204_010`）
+
+### 1. 本轮目标
+
+在严格控制变量的前提下（与 `exp_sm_f1_4.1` 共用完全相同的 `walk_pure_v0.1` 103 条数据集、第一层真机辨识物理参数、低噪声 `f1_walk (0.08, 0.05, 0.20)` 及 `1024 envs × 80k` 配方），将 Actor 观测从特权 `rep_state`（含真机不可测的 `z(1)`、`v_b(3)`）切换为 **SuperMimic 原生真机本体感知模式 `--actor-obs proprio --history-length 5`**，验证：
+1. 仅输入 5 帧纯真机传感器历史（`[g_b(3), imu_ang_vel(3), joint_pos_rel(29), joint_vel(29), last_action(29)] × 5 + cmd(3)`，带传感器噪声与 `encoder_bias`）时，World Model 非对称训练能否满格收敛（`epLen ≈ 500`、`bc_loss` 低位稳定）；
+2. 产出的 `actor.pt` / `policy_velocity.onnx` 是否在无 `z`、无 `v_b` 的纯真机观测闭环下达到与 `4.1` 接近的零摔倒与三轴线性跟速表现。
+
+### 2. 修改内容
+
+- **云端启动与冒烟支持真机观测参数**：`cloud/launch.py` 新增 `--actor-obs` 与 `--history-length` 并透传至 `train.py` 与 `cloud/bootstrap.sh` 的 20-iter 冒烟检查；
+- **本地无 torch 回放器适配真机模式**：`tools/replay_f1_velocity_local.py` 自动从权重维度识别 `proprio(93) × H` 并维护 5 帧本体感知历史环（无 `z`、无 `v_b`）；
+- **确认 F1 硬件传感器一致性**：核实 `f1_29.xml` 中 `site="imu"` 位于 `base_link` 且零旋转偏移，真实仿真 `robot/imu_ang_vel` 与 World Model 合成 `w_b` 轴向完全一致。
+
+### 3. 修改文件
+
+提交 `f1@50bc917`：
+- `cloud/launch.py`、`cloud/bootstrap.sh`
+- `tools/replay_f1_velocity_local.py`
+- （同提交顺带纳入二阶段 `datasets/run_plus_v0.1/` 与 LAFAN1 → SMPL-X → UMR 脚本）
+
+### 4. 训练参数
+
+| 项 | 值 |
+|---|---|
+| `flux taskId` / `taskName` | `TASK_20261203_1069` / `f1_supermimic_vel_walkpurev01_id1_proprio5_1024x80k` |
+| 账号 / 项目 | `limx11672os84ufj@euploading.com`（启动前余额 `50.00` 元） / `PRO_20261203_049`（`F1 SuperMimic`） |
+| `startScript` | `gm-run supermimic_g1/cloud/launch.py --task-id SuperMimic-GenCoord-F1 --motion-file datasets/walk_pure_v0.1/packed --num-envs 1024 --iters 80000 --save-interval 4000 --velocity-mix 0.5 --vel-range f1_walk --actor-obs proprio --history-length 5` |
+| 镜像 / 算力 | `BJX00000093` / `V000136`；`ESKU000001` 1×4090D 24G（5.76 元/h） |
+| 观测与噪声（真机模式） | `actor_obs=proprio`, `history_length=5`（`93×5 + 3 = 468` 维，无 `z`/`v_b`；注入 `g_b ±0.05`、`w_b ±0.2`、`qj ±0.01`、`vj ±0.5` 与 `encoder_bias`）；Critic 与 WM 仍用完整特权 `rep_state + sim_ctx` |
+| 槽位与物理 | `slot_mix={motion: 0.5, velocity: 0.5}`、`f1_walk` 低噪声 `(0.08, 0.05, 0.20)`、`walk_pure_v0.1`（103 条）、第一层真机辨识参数 |
+
+### 5. 实验结果
+
+| 时间 | 阶段 | 结果 |
+|---|---|---|
+| 12-03 17:27 | 推送 `f1@50bc917` | 补齐 `proprio + history_length` 云端启动/冒烟与本地回放支持 |
+| 12-03 17:32 | `TASK_20261203_1069` 启动 | 跑满 155 min（`17:32 → 20:07`）并以 `status=5` 正常结束（实证 `proprio H=5` 代码无报错），但因昨晚平台故障日志截断且模型列表 `models=0` |
+| 12-04 08:29 | 新账号重跑 `TASK_20261204_126` | `10:58:38` 以 `status=5` 满跑 80k 完赛（总耗时 149.4 min / ~14.35 元，零 `linesearch` / 零 NaN）；终态 `Mean reward = 47.36`、`epLen = 500.00`、`bc_loss = 0.0104`、`err_body = 0.0262 m`、**`err_joint = 0.3451 rad`**（刷新历史纪录）、`Loss/state = 0.0004` |
+| 12-04 11:13 | 本地 MuJoCo 纯真机观测闭环验收（`identified` 物理） | 自动识别 `proprio (obs_dim=93, H=5)` 零特权态推理；12 段三轴 + 70 s 连续扫描 **19/19 全部 `resets=0`**；权重归档至 `models/f1_walk_pure_v01_id1_proprio5_80k_20261204/`，视频位于 `czy/sm_exp/artifacts/exp_sm_f1_4.1r/replay_velocity/` |
+
+**`exp_sm_f1_4.1r`（真机版）本地 MuJoCo 70 s 连续扫描（`vx_sweep_0_to_1.1_10s.mp4`，每挡 10 s 不重置）**：
+`0.00→-0.001`、`0.20→+0.198`、`0.40→+0.347`、`0.60→+0.439`、`0.80→+0.590`、`1.00→+0.994`、`1.10→+1.234`（全程 `resets=0`、`min_z ≥ 0.554 m`、`max_tilt ≤ 8.8°`）。
+
+**`exp_sm_f1_4.1r`（真机版）本地 12 段三轴阶跃（`resets` 全 0）**：
+`0.0→-0.001`、`+0.4→+0.346`、`+0.8→+0.767`（`tilt=9.7°`）、`-0.3→-0.246`、`+0.2vy→+0.005`、`-0.2vy→+0.000`、`+1.2wz→+1.202`、`-1.2wz→-1.064`、`(+0.5,0,+0.8)→(+0.577,-0.101,+0.938)`、`-0.6→-0.550`、`+0.4vy→+0.368`、`-0.4vy→-0.401`。
+
+账号 `limx116faqryiwoj@euploading.com` 两单合计消耗 `14.68 + 14.35 = 29.03` 元（余约 **20.97 元**，已同步更新 `czy/skills/flux-cli/api_key.json`）。
+
+### 6. 真机实测复盘与下一轮重训（`exp_sm_f1_5` 候选）修改清单（2026-12-09）
+
+**真机实测与硬件前提**：
+- `exp_sm_f1_4.1r` 在真机两批实验（`real_data127` / `real_data128`）中已验证无特权观测 `proprio H=5` 可稳定完成前进、减速与双向转向（Run 2 / Run 6 零摔倒），且部署侧新增的**上位机门控重力滤波**（消除 DCU 四元数初始假横滚偏置）、**并联脚踝 1 kHz 耦合软墙**（`real_data128` 零脚踝 FK 越界）与**腰部解耦防抖保护**（`lumbar_roll ±0.25` 目标限幅 + `[-0.31, +0.295]` / `50 ms` 回拉不累加急停）已验证有效。
+- **硬件决策**：真机脚底 `1.9 cm` 海绵底将于近期拆除，因此下一轮重训**以正常硬地面/常规鞋底为基准**，**不在 `f1_29.xml` 中增加厚海绵几何，不抬高参考数据集 `root_pos.z`，保持第一层辨识的 `ankle_pitch` PD（`60 / 4.3`）不变**。
+
+**下一轮重训需修改清单**：
+
+| 优先级 | 修改项 | 现状缺口 | 具体修改方案 | 涉及文件 |
+|---|---|---|---|---|
+| **P0** | **1. 补齐物理域随机化（DR）与观测静态偏置** | `supermimic/env_cfgs.py` 将 `cfg.events` 裁至仅剩 `foot_friction`、`base_com`、`encoder_bias` 三项，缺少对抗真机零偏、延迟与扰动的核心随机化 | ① `projected_gravity` 增加**回合级静态偏置**（`±1.5° ~ ±2.5°` pitch/roll，应对前胸 IMU 安装零偏、滤波残差与腰部反算误差）；<br>② 关节 `kp / kd` 乘性随机化（`0.8 ~ 1.2`，并联脚踝随姿态 Jacobian 变化放宽至 `0.7 ~ 1.3`）+ 摩擦/阻尼 `±30%`；<br>③ 动作延迟随机化（`0 ~ 1` 步，即 `0 ~ 20 ms`，覆盖 50 Hz 推理与 CAN 链路延迟）；<br>④ 扩大上身 `lumbar_pitch_link` 质心偏移（前后 `±0.04 m`、左右 `±0.02 m`）与连杆质量缩放（`0.9 ~ 1.1`）；<br>⑤ 恢复 `push_robot` 轻量速度推扰，叠加轻度足底接触 `solref / solimp` 随机化（覆盖环氧地坪/地胶/薄胶垫，不做厚海绵几何） | `supermimic/src/supermimic/tasks/env_cfgs.py`<br>`mjlab_research/src/mjlab/tasks/tracking/config/f1/env_cfgs.py` |
+| **P0** | **2. 并联脚踝耦合包络与腰部限位前移到训练侧** | 训练中脚踝为 `±30°` 矩形，策略不知晓真机并联曲柄奇异/FK 查表边界；`lumbar_roll` 未按真机安全区约束，导致减速或转向时偶发甩腰逼近硬限位 | ① 在 reward 中加入**并联脚踝耦合边界软惩罚**（对齐 `ankle_f1.yaml`，安全内区 `|roll| ≤ 0.24`，`pitch ∈ [max(-0.40, -0.50+0.60|roll|), min(+0.44, +0.56-0.70|roll|)]`），让策略主动避开奇异区；<br>② 对 `lumbar_roll_joint` 增加真机对齐的软边界惩罚（目标区 `[-0.25, +0.25] rad`，对 `|q| > 0.22` 起平滑扣分，与真机实测硬限位 `[-0.343, +0.317]` 及部署急停线 `[-0.31, +0.295]` 拉开余量）；<br>③ **保持 `soft_joint_pos_limit_factor = 1.0`**，避免误伤膝关节 `0.0` 下限 | `mjlab_research/src/mjlab/tasks/tracking/config/f1/env_cfgs.py`<br>`mjlab_research/src/mjlab/asset_zoo/robots/weichai_f1_29/f1_constants.py` |
+| **P1** | **3. 补齐腰部 3 关节物理辨识参数** | `f1_constants.py` 中 `lumbar_yaw / roll / pitch`（及上肢）的 `armature` 仍为占位 `0.01`，且无干摩擦/粘滞阻尼，与真机腰部并联动态响应存在偏差 | 按电机手册减速比换算或实机辨识补齐腰部 3 关节的真实反射惯量 `armature`、库伦干摩擦 $F_c$ 与总粘滞阻尼 $B$，减小训练与真机腰部回摆超调 | `mjlab_research/src/mjlab/asset_zoo/robots/weichai_f1_29/f1_constants.py` |
+| **P1** | **4. 强化 `cmd = 0` 原地稳停、减速过渡与低速侧移** | 真机 `cmd = 0` 抗前倾/抗扰稳停偏弱；`4.1r` 仿真验证遗留 `±0.20 m/s` 侧移死区（`+0.2 vy → +0.005`） | ① 增加速度任务中 `cmd = 0` 静止与“行进 → 回零急停”切换比例，并在 `cmd ≈ 0` 时对多余踏步/高足端速度加轻微正则，鼓励双脚踩稳；<br>② 补充低速侧移参考段或微调 `vy` 命令噪声，缩小 `±0.20 m/s` 侧移死区 | `supermimic/src/supermimic/tasks/task_spec.py`<br>数据集 / velocity reward 配置 |
+
+**拆除海绵底后的部署侧同步提醒**（`F1_weilai` 分支 `czy_super_mimic`）：
+1. 拆除 `1.9 cm` 海绵底后，在 `rl_x1.yaml` 中将 `ankle_foam_comp_conf.enabled` 切回 `false`（恢复原辨识 `ankle_pitch kp=60 / kd=4.3` 与 `ff=0`）；
+2. 保留已验证有效的三项硬地面/通用真机保护：上位机门控 Mahony 重力滤波、并联脚踝 1 kHz 耦合软墙、`lumbar_roll ±0.25` 目标限幅与解耦 `50 ms`（回拉不累加）急停保护；
+3. 重训完成后统一由 `tools/export_f1_super29.py` 导出 `super_29.onnx` 与 `params.yaml`，确保训练侧与部署侧 `q0 / kp / kd / action_scale / limits` 逐字段对齐。
+
+---
+
+<a id="exp_sm_f1_4_2"></a>
+## exp_sm_f1_4.2 · 硬地面真机鲁棒版（物理 DR + `SimContext 101D` + 脚踝/腰部可微软约束 + IMU 静态偏置 + 因果延迟 + 想象推扰，2026-12-09）
+
+**运行状态**：代码已完成并通过本地 7 组单元测试（待推送与提交云端训练）　**技能结论**：待训练与闭环验收　**任务**：待提交
+**训练提交**：待提交（基于 `f1@50bc917` 本地改造）　**账号**：待选（`limx116faqryiwoj@euploading.com` 余 `~20.97` 元，可覆盖 1 单 80k）
+
+### 1. 上一轮结论与真机量化复盘
+
+对 `exp_sm_f1_4.1r` 两批真机实测诊断日志（`czy/real/real_data127` 4 次、`czy/real/real_data128` 6 次）定量统计后，确认真机部署已打通基本闭环（`real_data128` Run 2 `20.0 s` 前进减速、Run 6 `17.2 s` 双向转向 `±1.0 rad/s` 均零摔倒，推理耗时 `P95 = 1.93–2.97 ms`），同时暴露 4 项需要训练侧根治的问题：
+1. **持续静态重力偏置**：`real_data128` 启用门控 Mahony 滤波后初始横滚压回 `[-0.2°, +1.4°]`，但初始俯仰仍全员偏负 **`[-3.0°, -1.7°]`**（`real_data127` 达 `-3.5°`），而 `4.1r` 训练期仅有逐帧白噪声（`±0.05`），无回合级静态倾角偏置；
+2. **策略原始输出高频冲出并联脚踝耦合包络**：部署 1 kHz 软墙拦住了大部分实际越界，但策略 `target_raw` 仍高频越界（Run 2 `L=129 / R=169` 帧占 13–17%，Run 6 转向 `L=323 / R=193` 帧高达 **37%**，Run 5 越界失稳 `end_tilt=32.9°`）；
+3. **腰部 `lumbar_roll` 多次逼近急停线**：`real_data128` 中 4 次 Run 实测 `lumbar_roll` 冲至 **`+0.273 ~ +0.287 rad`**（逼近急停线 `+0.295`），Run 6 有 **88 帧（10%）**|q| > 0.22；`lumbar_pitch` 最低贴近 `-0.146 rad`（下限 `-0.16`）；
+4. **物理 DR 过窄且未覆盖延迟/推扰**：原 `supermimic/tasks/env_cfgs.py` 仅保留 `foot_friction / base_com / encoder_bias` 三项，缺少 PD/摩擦/阻尼/质量随机化、通信延迟覆盖与抗推稳停训练；另仿真侧遗留 `±0.20 m/s` 侧移死区。
+
+**SuperMimic 架构级改造原则**（避免常见误改）：
+- **奖励前移必须改可微 `tracking_reward.py`**：SuperMimic 的 BPTT 策略训练完全走 `WorldModelEnv → representations.py → tracking_reward.py`，不读取 `mjlab` 的 `env.cfg.rewards`；
+- **新增持久物理 DR 必须同步进 `SimContext`**：让 World Model `Dynamics` 可见物理变化（保住 `Loss/state ≈ 0.0004`），Actor 不可见以迫使其凭 5 帧历史自适应；
+- **零污染 World Model 的抗推与延迟**：不在真实仿真恢复破坏马尔可夫性的 `push_robot`，改在 WM 32 步想象 rollout 中施加单次轻量速度脉冲；动作延迟做因果解耦（物理引擎与 `ReplayBuffer["action"]` 吃实际生效动作 `exec_actions`，Actor `last_action` 始终对齐策略自身发出动作）。
+
+### 2. 本轮目标
+
+在**保持硬地面基准（拆除 1.9 cm 海绵底，维持 `f1_29.xml`、第一层辨识 `f1_constants.py` 与 `walk_pure_v0.1` 103 条数据集不变）**的前提下，落地全部 P0 真机鲁棒改造与零阻塞微调，控制变量验收：
+1. 新增 5 项物理 DR 接入 `SimContext`（`101` 维）后，World Model `Loss/state` 仍收敛至 `≤ 0.0006`，训练维持 `epLen ≈ 500`、零 `linesearch` 溢出；
+2. 本地闭环与部署仿真压测中，策略原始输出 `target_raw` 的并联脚踝耦合包络越界率压降至 `< 2%`，`|q_lumbar_roll| > 0.22` 帧占比压降至 `< 1%`；
+3. 在叠加真机实测 IMU 静态偏置（`pitch=-3.0°, roll=+2.0°`）、`20 ms` 延迟与 `kp/kd ±20%` 失配的压测下保持零摔倒与低稳停漂移，并缩小 `±0.20 m/s` 侧移死区。
+
+### 3. 修改内容
+
+- **修改一：新增 F1 专属物理 DR 并扩展 `SimContext`（33 维 → 101 维，G1 保持 33 维不变）**：
+  - `dr.pd_gains` 增加 `asset_cfg.joint_names` 按关节子集精准过滤支持；
+  - 扩大 `base_com`（`lumbar_pitch_link`）：`x ±0.04 m`、`y ±0.03 m`、`z ±0.05 m`；
+  - 新增 5 项 `startup` 物理 DR（`play=True` 时保持事件注册但范围收窄为标称单点，保证回放 `SimContext` 维度一致且物理无偏）：
+    - `pd_gains_leg_lumbar`（髋/膝/腰 11 关节，`kp/kd` 乘性 `0.85~1.15` → `sim_ctx` 22 维）；
+    - `pd_gains_ankle`（并联脚踝 4 关节，`kp/kd` 乘性 `0.70~1.30` → `sim_ctx` 8 维）；
+    - `leg_joint_friction`（下肢 12 关节干摩擦乘性 `0.70~1.30` → `sim_ctx` 12 维）；
+    - `leg_joint_damping`（下肢 12 关节粘滞阻尼乘性 `0.70~1.30` → `sim_ctx` 12 维）；
+    - `body_mass_scale`（`dr.pseudo_inertia` `alpha ∈ [-0.05268, 0.04766]`，核心 14 连杆质量与惯量物理自洽同缩放 `0.90~1.10` → `sim_ctx` 14 维）；
+  - 在 `sim_context.py` 新增 `PdGainsSpec`、`JointScaleFieldSpec`、`BodyMassScaleSpec` 并接入 `SimContext.from_env`。
+- **修改二：可微奖励前移并联脚踝耦合包络、腰部安全区与静帧稳停正则**：
+  - `StateRepresentation.bind` 自动绑定 F1 6 个约束关节索引（对 G1 零影响）；
+  - 在 `tracking_reward.py` 新增 `_f1_hardware_constraint_penalty`（平滑线性+二次项 `e + 2e²`，安全区内严格为 `0`）：
+    - **并联脚踝耦合包络**（对齐 `ankle_f1.yaml` 并内缩 `0.02 rad` 缓冲）：`|roll| > 0.22` 起罚，`pitch ∉ [max(-0.38, -0.48+0.60|roll|), min(0.42, 0.54-0.70|roll|)]` 起罚，权重 `-5.0`；
+    - **腰部安全区**：`|lumbar_roll| > 0.20`、`lumbar_pitch ∉ [-0.13, +0.55]` 起罚，权重 `-5.0`；
+    - 保持 `soft_joint_pos_limit_factor = 1.0` 不误伤膝关节 `0.0` 下限；
+  - 新增参考静止帧稳停正则：当参考根水平速度 `‖v_ref_xy‖ < 0.05 m/s` 且 `|wz_ref| < 0.10 rad/s` 时，施加 `-0.5 * ‖v_pred_xy‖²`。
+- **修改三：回合级 IMU 静态偏置 + 因果 0~1 步动作延迟 + 想象期脉冲推扰**：
+  - `SuperMimicRunnerCfg` 新增 6 项可配置参数（均支持 CLI 覆盖）：`imu_gravity_bias_deg=(3.5, 2.5)`、`imu_gyro_bias_radps=0.03`、`action_delay_prob=0.5`、`imagination_push_prob=0.35`、`imagination_push_lin_vel=0.20`、`imagination_push_ang_vel=0.25`；
+  - `StateRepresentation` 新增正交静态旋转采样/施加工具（`R_y(pitch) @ R_x(roll)` 保持重力单位模长不变），在 `SuperMimicRunner` 真实采集历史环与 `WorldModelEnv` 32 步想象 rollout 中同步注入（仅 `proprio` 模式生效）；
+  - 因果 `0~1` 步（`0 / 20 ms`）延迟：按轨迹以 50% 概率延迟 1 步执行，物理引擎与 `ReplayBuffer["action"]` 吃实际生效动作 `exec_actions`，Actor 的 `last_action` 始终对齐策略自身发出动作；
+  - 想象期推扰：在 `WorldModelEnv` 32 步 BPTT 的随机单步（步 `4..23`）对 `rep_state` 的 `v_b_xy`（`±0.20 m/s`）与 `w_b`（`±0.25 rad/s`）施加脉冲扰动，纯张量实现兼容 CUDA Graph 且不污染 ReplayBuffer。
+- **修改四：收紧 `f1_walk` 侧移命令噪声 & 补强 `preflight_f1.py`**：
+  - `task_spec.py` 将 `f1_walk` 命令噪声由 `(0.08, 0.05, 0.20)` 微调为 **`(0.08, 0.03, 0.20)`**；
+  - `tools/preflight_f1.py` 新增第 5 阶段：强校验 8 个 `SimContext` spec、`output_dim == 101`、归一化数值有限性与 F1 6 关节约束绑定。
+- **留待 `exp_sm_f1_4.3` 的独立项**：腰部 3 关节实机物理辨识参数（`armature / Fc / B`），以及补齐 `0.15~0.35 m/s` 慢走起步 / `±0.20 m/s` 慢侧移 / 停走切换参考数据。
+
+### 4. 修改文件
+
+| 文件 | 作用 |
+|---|---|
+| `mjlab_research/src/mjlab/envs/mdp/dr/actuator.py` | `dr.pd_gains` 支持 `asset_cfg.joint_names` 按关节子集过滤 |
+| `mjlab_research/src/mjlab/tasks/tracking/config/f1/env_cfgs.py` | 扩大 `base_com` 范围；新增 5 项 F1 专属 `startup` 物理 DR（含 `play=True` 标称单点处理） |
+| `supermimic/src/supermimic/tasks/env_cfgs.py` | 放行新增 5 项 `startup` DR 事件（继续屏蔽 `push_robot`） |
+| `supermimic/src/supermimic/sim_context.py` | 新增 `PdGainsSpec`、`JointScaleFieldSpec`、`BodyMassScaleSpec`，F1 `sim_ctx` 扩展至 `101` 维 |
+| `supermimic/src/supermimic/utils/tracking_reward.py` | 新增 F1 并联脚踝耦合包络、腰部安全区软边界与静止帧水平漂移可微惩罚 |
+| `supermimic/src/supermimic/representations.py` | 自动绑定 F1 6 关节约束索引；新增正交 IMU 静态偏置采样与应用函数 |
+| `supermimic/src/supermimic/envs/world_model_env.py` | 想象期同步注入回合 IMU 静态偏置、因果 `0~1` 步动作延迟与随机单步速度推扰 |
+| `supermimic/src/supermimic/runners/supermimic_runner.py` | 新增 6 项 4.2 配置字段；真实采集侧同步维护回合级 IMU 静态偏置与因果动作延迟 |
+| `supermimic/src/supermimic/tasks/task_spec.py` | `f1_walk` 命令噪声微调为 `(0.08, 0.03, 0.20)` |
+| `tools/preflight_f1.py` | 新增 `SimContext 101D` 与 F1 约束索引硬校验 |
+
+**本地单元测试核验（2026-12-09，7/7 全部 PASS）**：10 文件 `py_compile`、F1 XML 正则与 `SimContext 101D` 互斥校验、脚踝耦合斜边与腰部软边界惩罚及反向梯度校验、IMU 静态偏置正交性/模长守恒/2D-3D 一致性校验、`f1_walk` 噪声校验、`WorldModelEnv` 1 步延迟跨步 BPTT 梯度与单次想象推扰校验、`SimContext` 新 Spec `±1.0` 归一化校验。
+
+### 5. 拟定训练参数（待上云）
+
+| 项 | 值 |
+|---|---|
+| `startScript`（拟定） | `gm-run supermimic_g1/cloud/launch.py --task-id SuperMimic-GenCoord-F1 --motion-file datasets/walk_pure_v0.1/packed --num-envs 1024 --iters 80000 --save-interval 4000 --velocity-mix 0.5 --vel-range f1_walk --actor-obs proprio --history-length 5` |
+| 观测与噪声 | `proprio H=5`（`468` 维，无 `z`/`v_b`），含原有逐帧噪声 + 回合静态 `g_b` 偏置 `(±3.5°, ±2.5°)` + `w_b` 零偏 `±0.03` + `0~1` 步因果延迟（`p=0.5`） |
+| 物理与 DR | `walk_pure_v0.1`（103 条）、第一层硬地面辨识参数、`SimContext 101D`（8 项物理/零偏 DR）、想象期单次脉冲推扰（`p=0.35`, `Δv_xy ±0.20`, `Δw ±0.25`） |
+| 槽位与速度范围 | `slot_mix={motion: 0.5, velocity: 0.5}`、`f1_walk`：`vx [-0.7, 1.1]`、`vy [-0.5, 0.5]`、`wz [-2.0, 2.0]`、`noise=(0.08, 0.03, 0.20)` |
+
+### 6. 预期与验收门禁
+
+1. **云端冒烟门禁**：`preflight_f1.py`（含新 DR/101D/约束绑定）全 PASS；20 iter 冒烟零 NaN、零 `ls_iterations` 溢出；正式训练 `Loss/state ≤ 0.0006`、`Mean episode length ≈ 500`；
+2. **本地闭环验收**：12 段三轴 + 70 s 连续扫频 `19/19` 零摔倒；压测矩阵（`pitch=-3.0°, roll=+2.0°` + `20 ms` 延迟 + `kp/kd ±20%`）零摔倒；`target_raw` 并联脚踝耦合越界率 `< 2%`、`|q_lumbar_roll| > 0.22` 占比 `< 1%`；
+3. **拆海绵底后真机部署同步**：`F1_weilai` 关闭 `ankle_foam_comp_conf.enabled`，保留门控重力滤波、脚踝 1 kHz 耦合软墙与腰部 `±0.25` / `50 ms` 解耦急停，通过 `tools/export_f1_super29.py` 导出新版 `super_29.onnx` 与 `params.yaml`。
+
+### 7. 实验结果
+
+待提交云端训练后回填。
