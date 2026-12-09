@@ -74,10 +74,10 @@ def build_model(weights):
 def deployment_parameters():
     model, names, q0, scales = build_f1_model(DEFAULT_XML, physics_profile="identified")
     joints = []
-    # 腰部限位与脚踝宽松目标限位（脚踝物理安全边界由控制器 1 kHz 实测耦合软墙保护）
+    # 腰部限位与脚踝宽松目标限位（腰部急停阈值由 rl_x1.yaml lumbar_guard_conf 独立配置）
     custom_limits = {
         "lumbar_pitch_joint": (-0.16, 0.65),
-        "lumbar_roll_joint": (-0.28, 0.28),
+        "lumbar_roll_joint": (-0.25, 0.25),
         "left_ankle_pitch_joint": (-0.45, 0.50),
         "right_ankle_pitch_joint": (-0.45, 0.50),
         "left_ankle_roll_joint": (-0.40, 0.40),
