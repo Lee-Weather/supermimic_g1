@@ -42,10 +42,36 @@ from replay_f1_velocity_local import (  # noqa: E402
 )
 
 DEPLOY_ROOT = REPO / "czy/deploy/F1_weilai/src/module"
-POLICY_ONNX = DEPLOY_ROOT / "control_module/policy/super_29/super_29.onnx"
-PARAMS_YAML = DEPLOY_ROOT / "control_module/policy/super_29/params.yaml"
 RL_X1_YAML = DEPLOY_ROOT / "control_module/cfg/rl_x1.yaml"
 ANKLE_YAML = DEPLOY_ROOT / "dcu_driver_module/cfg/ankle_f1.yaml"
+
+
+def resolve_super29_policy(rl_cfg: dict, model_override: str | None = None) -> tuple[str, Path, Path]:
+    """按 rl_x1.yaml 的 active_model + models（或命令行 --model 覆盖）解析 ONNX 与 params 路径。"""
+    s29 = rl_cfg["controllers"]["super_29"]
+    if "models" in s29 and ("active_model" in s29 or model_override is not None):
+        chosen = model_override if model_override is not None else str(s29["active_model"])
+        models = s29["models"]
+        if chosen not in models:
+            raise ValueError(f"未知 super_29 模型版本 '{chosen}'，可选: {list(models.keys())}")
+        rel_params = models[chosen]["params_file"]
+        rel_policy = models[chosen]["policy_file"]
+    else:
+        chosen = model_override or "default"
+        rel_params = s29["params_file"]
+        rel_policy = s29["onnx_conf"]["policy_file"]
+    # 将安装期路径 cfg/control_module/... 映射回源码树 control_module/...
+    def _to_src(rel: str) -> Path:
+        prefix = "cfg/"
+        return DEPLOY_ROOT / (rel[len(prefix):] if rel.startswith(prefix) else rel)
+
+    return chosen, _to_src(rel_policy), _to_src(rel_params)
+
+
+# 保持向后兼容的模块级默认路径（指向当前 rl_x1.yaml 的 active_model）
+_, POLICY_ONNX, PARAMS_YAML = resolve_super29_policy(
+    yaml.safe_load(RL_X1_YAML.read_text(encoding="utf-8"))
+)
 
 
 def rot_x(a: float) -> np.ndarray:
@@ -383,8 +409,6 @@ class ScenarioConfig:
     settle_s: float = 8.0
     post_hold_s: float = 2.5
     seed: int = 42
-    foam_pad: bool = False          # 是否在仿真地面/足底模拟厚海绵垫软接触
-    foam_comp_enabled: bool = False # 是否启用 rl_x1.yaml 中的方案 A+B 脚踝补偿
 
 
 def load_pd_stand_profile(rl_cfg: dict, joint_names: list[str]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -439,13 +463,6 @@ def run_rt_scenario(
 ) -> tuple[dict, list[np.ndarray]]:
     """执行单次按下 RT 键全流程 1 kHz 闭环仿真。"""
     model, joint_names = build_f1_torque_model(DEFAULT_XML, timestep=0.001)
-    # 若启用厚海绵垫模式，放软地面与足底碰撞接触刚度（模拟约 1.5~2 cm 可压缩软海绵）
-    if cfg.foam_pad:
-        for gid in range(model.ngeom):
-            gname = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_GEOM, gid) or ""
-            if gname == "floor" or "ankle" in gname:
-                model.geom_solref[gid] = np.array([0.09, 1.3])
-                model.geom_solimp[gid] = np.array([0.65, 0.90, 0.020, 0.5, 2.0])
     data = mujoco.MjData(model)
     foot_parts = collect_foot_meshes(model)
 
@@ -468,15 +485,7 @@ def run_rt_scenario(
         for idx in (la_p, la_r, ra_p, ra_r):
             lower[idx], upper[idx] = -0.523599, 0.523599
 
-    # 读取 rl_x1.yaml 中方案 A+B 厚海绵脚踝补偿与腰部解耦保护参数，与 C++ 逐位一致
-    foam_cfg = rl_cfg["controllers"]["super_29"].get("ankle_foam_comp_conf", {})
-    foam_ff_kp = float(foam_cfg.get("pitch_ff_kp", 100.0))
-    foam_ff_kd = float(foam_cfg.get("pitch_ff_kd", 10.0))
-    foam_ff_max = float(foam_cfg.get("pitch_ff_max_torque", 20.0))
-    foam_fade_spd = float(foam_cfg.get("cmd_fade_speed", 0.25))
-    if cfg.foam_comp_enabled:
-        kp_s29[la_p] = kp_s29[ra_p] = float(foam_cfg.get("ankle_pitch_kp", 85.0))
-        kd_s29[la_p] = kd_s29[ra_p] = float(foam_cfg.get("ankle_pitch_kd", 6.0))
+    # 读取 rl_x1.yaml 中腰部解耦保护参数，与 C++ 逐位一致
     lguard_cfg = rl_cfg["controllers"]["super_29"].get("lumbar_guard_conf", {})
     l_roll_lim = lguard_cfg.get("roll_limit", [-0.31, 0.295])
     l_pitch_lim = lguard_cfg.get("pitch_limit", [-0.22, 0.75])
@@ -660,7 +669,6 @@ def run_rt_scenario(
 
         # 4. 计算当前控制力矩
         wall_active_now = False
-        foam_ff_tau_now = 0.0
         if mode == "pd_stand":
             tau = stand_kp * (stand_q - q) - stand_kd * dq
         elif mode == "stand_return":
@@ -715,7 +723,7 @@ def run_rt_scenario(
                 req = np.zeros(3, dtype=np.float64)
                 if handover_tick >= handover_steps and rt_cmd_vx is not None:
                     req[0] = rt_cmd_vx
-                req = np.clip(req, [-0.40, -0.40, -1.00], [0.60, 0.40, 1.00])
+                req = np.clip(req, [-0.40, -0.40, -1.00], [max(0.60, cfg.forward_speed), 0.40, 1.00])
                 max_step = cmd_slew_rate / 50.0
                 cmd_slewed = cmd_slewed + np.clip(req - cmd_slewed, -max_step, max_step)
 
@@ -764,16 +772,6 @@ def run_rt_scenario(
                     if abs(lp_t) + abs(lr_t) + abs(rp_t) + abs(rr_t) > 1e-6:
                         wall_active_now = True
                         wall_active_ticks += 1
-                if cfg.foam_comp_enabled and -g_pelvis[2] > 0.1:
-                    pelv_p_rad = math.atan2(float(g_pelvis[0]), float(-g_pelvis[2]))
-                    wy_pelv = float(w_pelvis[1])
-                    cmd_mag = math.hypot(float(cmd_slewed[0]), float(cmd_slewed[1])) + 0.5 * abs(float(cmd_slewed[2]))
-                    stand_w = max(0.0, min(1.0, 1.0 - cmd_mag / foam_fade_spd)) if foam_fade_spd > 1e-6 else 1.0
-                    foam_ff_tau_now = float(
-                        np.clip(stand_w * (foam_ff_kp * pelv_p_rad + foam_ff_kd * wy_pelv), -foam_ff_max, foam_ff_max)
-                    )
-                    extra_tau[la_p] += foam_ff_tau_now
-                    extra_tau[ra_p] += foam_ff_tau_now
 
                 # 对非脚踝关节做位置 PD 混合，对脚踝做力矩混合（与 GetJointCmdData 一致）
                 tau = np.zeros(29, dtype=np.float64)
@@ -849,7 +847,6 @@ def run_rt_scenario(
                     "true_tilt_deg": round(tilt_deg, 3),
                     "pelvis_pitch_deg": round(pelv_p_true_deg, 3),
                     "lumbar_pitch_deg": round(lumb_p_deg, 3),
-                    "foam_ff_tau": round(foam_ff_tau_now, 3),
                     "filter_roll_deg": round(fr_deg, 3),
                     "biased_quat_roll_deg": round(qr_deg, 3),
                     "filter_pitch_deg": round(fp_deg, 3),
@@ -878,20 +875,12 @@ def run_rt_scenario(
             rt_tag = f"RT+{t_rt:5.2f}s" if t_rt >= 0.0 else f"RT{t_rt:+5.2f}s"
             status_txt = fault if fault else ("FELL" if fell else "OK")
             accent = (240, 80, 70) if (fault or fell) else (70, 220, 140)
-            if cfg.foam_pad:
-                lines = [
-                    f"{cfg.title}  [{rt_phase}]",
-                    f"{rt_tag}  CMD vx={cmd_slewed[0] if mode=='super_29' else 0.0:+.2f}  ACT vx={act_vx:+.2f} m/s  x={data.qpos[0]:+.2f}m",
-                    f"pelvP={pelv_p_true_deg:+5.1f}deg  lumbP={lumb_p_deg:+5.1f}deg  tilt={tilt_deg:4.1f}deg  ff={foam_ff_tau_now:+5.1f}Nm",
-                    f"ankle |arg|={cur_arg:.3f}  FK_margin={cur_margin:+.3f}rad  wall={'ON' if wall_active_now else 'off'}  [{status_txt}]",
-                ]
-            else:
-                lines = [
-                    f"{cfg.title}  [{rt_phase}]",
-                    f"{rt_tag}  CMD vx={cmd_slewed[0] if mode=='super_29' else 0.0:+.2f}  ACT vx={act_vx:+.2f} m/s  x={data.qpos[0]:+.2f}m",
-                    f"z={rz:.2f}m  tilt={tilt_deg:4.1f}deg  roll(flt={fr_deg:+.1f} / quat={qr_deg:+.1f}deg)",
-                    f"ankle |arg|={cur_arg:.3f}  FK_margin={cur_margin:+.3f}rad  wall={'ON' if wall_active_now else 'off'}  [{status_txt}]",
-                ]
+            lines = [
+                f"{cfg.title}  [{rt_phase}]",
+                f"{rt_tag}  CMD vx={cmd_slewed[0] if mode=='super_29' else 0.0:+.2f}  ACT vx={act_vx:+.2f} m/s  x={data.qpos[0]:+.2f}m",
+                f"z={rz:.2f}m  tilt={tilt_deg:4.1f}deg  roll(flt={fr_deg:+.1f} / quat={qr_deg:+.1f}deg)",
+                f"ankle |arg|={cur_arg:.3f}  FK_margin={cur_margin:+.3f}rad  wall={'ON' if wall_active_now else 'off'}  [{status_txt}]",
+            ]
             frames.append(draw_hud(img, lines, accent))
 
     if renderer is not None:
@@ -953,73 +942,18 @@ def main() -> None:
     parser.add_argument("--forward-speed", type=float, default=0.60)
     parser.add_argument("--bias-deg", type=float, default=-4.0)
     parser.add_argument("--fps", type=int, default=50)
+    parser.add_argument("--model", type=str, default=None, help="覆盖 rl_x1.yaml 中的 active_model（如 4.1r / 4.2）")
     parser.add_argument("--no-video", action="store_true")
     parser.add_argument("--sweep-speeds", action="store_true")
-    parser.add_argument("--foam-compare", action="store_true")
     args = parser.parse_args()
 
-    args.out.mkdir(parents=True, exist_ok=True)
+    global POLICY_ONNX, PARAMS_YAML
+    chosen_model, POLICY_ONNX, PARAMS_YAML = resolve_super29_policy(
+        yaml.safe_load(RL_X1_YAML.read_text(encoding="utf-8")), args.model
+    )
+    print(f"[RT-Sim] Active super_29 model = {chosen_model} ({POLICY_ONNX.relative_to(DEPLOY_ROOT)})", flush=True)
 
-    if args.foam_compare:
-        before_cfg = ScenarioConfig(
-            name="foam_without_comp",
-            title="FOAM MAT: No Ankle Comp (kp=60, kd=4.3, ff=0)",
-            use_gravity_filter=True,
-            ankle_guard_enabled=True,
-            use_tight_ankle_limits=True,
-            forward_speed=args.forward_speed,
-            auto_return_stand=False,
-            dcu_roll_bias_deg=0.0,
-            foam_pad=True,
-            foam_comp_enabled=False,
-        )
-        after_cfg = ScenarioConfig(
-            name="foam_with_comp_ab",
-            title="FOAM MAT: Comp A+B (kp=85, kd=6.0, ff=100/10)",
-            use_gravity_filter=True,
-            ankle_guard_enabled=True,
-            use_tight_ankle_limits=True,
-            forward_speed=args.forward_speed,
-            auto_return_stand=False,
-            dcu_roll_bias_deg=0.0,
-            foam_pad=True,
-            foam_comp_enabled=True,
-        )
-        print("[RT-Sim] Running FOAM baseline (no ankle comp)...", flush=True)
-        before_stats, before_frames = run_rt_scenario(
-            before_cfg,
-            render=not args.no_video,
-            width=640,
-            height=480,
-            fps=args.fps,
-            csv_path=args.out / "rt_walk_foam_no_comp.csv",
-        )
-        print("FOAM_BEFORE:", json.dumps(before_stats, ensure_ascii=False), flush=True)
-        print("[RT-Sim] Running FOAM with Comp A+B...", flush=True)
-        after_stats, after_frames = run_rt_scenario(
-            after_cfg,
-            render=not args.no_video,
-            width=640,
-            height=480,
-            fps=args.fps,
-            csv_path=args.out / "rt_walk_foam_with_comp_ab.csv",
-        )
-        print("FOAM_AFTER :", json.dumps(after_stats, ensure_ascii=False), flush=True)
-        if not args.no_video:
-            opt_mp4 = args.out / "rt_walk_foam_with_comp_ab.mp4"
-            cmp_mp4 = args.out / "rt_walk_foam_before_vs_after_comparison.mp4"
-            write_video(opt_mp4, after_frames, args.fps)
-            n = min(len(before_frames), len(after_frames))
-            sep = np.full((before_frames[0].shape[0], 4, 3), 220, dtype=np.uint8)
-            cmp_frames = [np.concatenate([before_frames[i], sep, after_frames[i]], axis=1) for i in range(n)]
-            write_video(cmp_mp4, cmp_frames, args.fps)
-            print(f"[RT-Sim] Saved {opt_mp4}", flush=True)
-            print(f"[RT-Sim] Saved {cmp_mp4}", flush=True)
-        (args.out / "rt_walk_foam_summary.json").write_text(
-            json.dumps({"foam_no_comp": before_stats, "foam_with_comp_ab": after_stats}, indent=2, ensure_ascii=False),
-            encoding="utf-8",
-        )
-        return
+    args.out.mkdir(parents=True, exist_ok=True)
 
     if args.sweep_speeds:
         for spd in (0.45, 0.50, 0.60):
