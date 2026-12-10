@@ -52,12 +52,12 @@ def _f1_hardware_constraint_penalty(
   """
   i_lap, i_lar, i_rap, i_rar, i_lr, i_lp = indices
 
-  # 并联脚踝耦合包络（对齐 ankle_f1.yaml，内缩 0.02 rad 留出缓冲余量）
+  # 并联脚踝耦合包络（4.3 放回部署安全内区 |roll|<=0.24, pitch in [-0.40,+0.44]，释放正常勾脚背空间）
   def _ankle_violation(pitch: torch.Tensor, roll: torch.Tensor) -> torch.Tensor:
     abs_r = roll.abs()
-    e_roll = (abs_r - 0.22).clamp(min=0.0)
-    p_lo = (-0.48 + 0.60 * abs_r).clamp(min=-0.38)
-    p_hi = (0.54 - 0.70 * abs_r).clamp(max=0.42)
+    e_roll = (abs_r - 0.24).clamp(min=0.0)
+    p_lo = (-0.50 + 0.60 * abs_r).clamp(min=-0.40)
+    p_hi = (0.56 - 0.70 * abs_r).clamp(max=0.44)
     e_pitch = (p_lo - pitch).clamp(min=0.0) + (pitch - p_hi).clamp(min=0.0)
     e = e_roll + e_pitch
     return e + 2.0 * e * e
@@ -66,15 +66,15 @@ def _f1_hardware_constraint_penalty(
     _ankle_violation(joint_pos[..., i_rap], joint_pos[..., i_rar])
   )
 
-  # 腰部安全区软边界：lumbar_roll 目标区 ±0.25（0.20 起罚），lumbar_pitch 下界 -0.16（-0.13 起罚）
+  # 腰部安全区软边界：4.3 回调 lumbar_roll 起罚线至 0.22（目标区 ±0.25），lumbar_pitch 下界保持 -0.13
   q_lr = joint_pos[..., i_lr]
   q_lp = joint_pos[..., i_lp]
-  e_lr = (q_lr.abs() - 0.20).clamp(min=0.0)
+  e_lr = (q_lr.abs() - 0.22).clamp(min=0.0)
   e_lp = (-0.13 - q_lp).clamp(min=0.0) + (q_lp - 0.55).clamp(min=0.0)
   e_lumbar = e_lr + e_lp
   lumbar_pen = e_lumbar + 2.0 * e_lumbar * e_lumbar
 
-  return 5.0 * ankle_pen + 5.0 * lumbar_pen
+  return 1.5 * ankle_pen + 2.0 * lumbar_pen
 
 
 def tracking_reward(
@@ -126,12 +126,7 @@ def tracking_reward(
   total = reward - 0.1 * action_rate - 2.0 * joint_limit
 
   if f1_constraint_indices is not None:
+    # 4.3 彻底移除静止帧水平速度惩罚（恢复起步响应与停稳补步能力），仅保留并联脚踝与腰部软边界
     total = total - _f1_hardware_constraint_penalty(joint_pos, f1_constraint_indices)
-    # 参考动作静止站立帧（水平线速度 < 0.05 m/s 且偏航角速度 < 0.1 rad/s）抑制根部水平漂移
-    ref_xy_sq = torch.sum(target_lin_vel[..., 0, :2] ** 2, dim=-1)
-    ref_wz_abs = target_ang_vel[..., 0, 2].abs()
-    stand_mask = ((ref_xy_sq < 0.05**2) & (ref_wz_abs < 0.10)).to(total.dtype)
-    pred_xy_sq = torch.sum(pred_lin_vel[..., 0, :2] ** 2, dim=-1)
-    total = total - 0.5 * stand_mask * pred_xy_sq
 
   return dt * total

@@ -403,6 +403,7 @@ class ScenarioConfig:
     auto_return_stand: bool
     dcu_roll_bias_deg: float = -4.0
     dcu_bias_decay_deg_s: float = 0.15
+    imu_pitch_bias_deg: float = 0.0
     pre_stand_s: float = 1.5
     wait_s: float = 5.0
     forward_s: float = 5.0
@@ -509,6 +510,43 @@ def run_rt_scenario(
     place_on_floor(model, data, foot_parts, stand_q, z_guess=0.60)
     mujoco.mj_forward(model, data)
 
+    # 提取左右脚底（ankle_roll_link）的底面顶点及脚尖/脚跟局部坐标，用于 4 项步态硬门禁统计
+    def _extract_sole_geometry(side_prefix: str) -> tuple[int, np.ndarray, np.ndarray, np.ndarray]:
+        for gid, verts in foot_parts:
+            gname = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_GEOM, gid)
+            if gname == f"{side_prefix}_ankle_roll_link_collision_0":
+                R0 = data.geom_xmat[gid].reshape(3, 3)
+                p0 = data.geom_xpos[gid]
+                w0 = verts @ R0.T + p0
+                sole_mask = w0[:, 2] < float(w0[:, 2].min()) + 0.005
+                sole_local = verts[sole_mask]
+                sole_world = w0[sole_mask]
+                toe_local = sole_local[int(np.argmax(sole_world[:, 0]))].copy()
+                heel_local = sole_local[int(np.argmin(sole_world[:, 0]))].copy()
+                return gid, sole_local.copy(), toe_local, heel_local
+        raise RuntimeError(f"未找到 {side_prefix}_ankle_roll_link_collision_0 足底几何")
+
+    left_sole_geom = _extract_sole_geometry("left")
+    right_sole_geom = _extract_sole_geometry("right")
+    l_ankle_body_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "left_ankle_roll_link")
+    r_ankle_body_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "right_ankle_roll_link")
+    l_knee_idx = joint_names.index("left_knee_pitch_joint")
+    r_knee_idx = joint_names.index("right_knee_pitch_joint")
+
+    def _foot_clearance_and_pitch_mm(
+        sole_geom: tuple[int, np.ndarray, np.ndarray, np.ndarray],
+    ) -> tuple[float, float]:
+        """返回 (脚底最低点离地高度 mm, 脚尖相对脚跟高度差 z_toe - z_heel mm)。"""
+        gid, sole_local, toe_local, heel_local = sole_geom
+        R = data.geom_xmat[gid].reshape(3, 3)
+        p = data.geom_xpos[gid]
+        # 只计算 z 分量：w_z = local @ R[2, :] + p[2]
+        rz_vec = R[2, :]
+        pz = float(p[2])
+        min_z_mm = float((sole_local @ rz_vec).min() + pz) * 1000.0
+        toe_minus_heel_mm = float((toe_local - heel_local) @ rz_vec) * 1000.0
+        return min_z_mm, toe_minus_heel_mm
+
     # 传感器索引
     acc_adr = int(model.sensor_adr[mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SENSOR, "chest_accel")])
     gyro_adr = int(model.sensor_adr[mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SENSOR, "chest_gyro")])
@@ -579,6 +617,17 @@ def run_rt_scenario(
     min_ankle_margin = 9.0
     forward_vx_samples: list[float] = []
     settle_vx_samples: list[float] = []
+    # 4 项步态硬门禁在线采样缓存
+    forward_entry_tick: int | None = None
+    forward_start_knees: tuple[float, float] = (0.0, 0.0)
+    first_step_tick: int | None = None
+    first_step_samples: list[tuple[float, float, float, float, float]] = []
+    walk_sole_clearance_mm_samples: list[float] = []
+    walk_ankle_rel_clearance_mm_samples: list[float] = []
+    settle_post3s_tilt_samples: list[float] = []
+    settle_post3s_lumb_roll_samples: list[float] = []
+    settle_post3s_speed_samples: list[float] = []
+    R_imu_pitch_bias = rot_y(math.radians(cfg.imu_pitch_bias_deg))
     entry_filter_roll = 0.0
     entry_quat_roll = 0.0
     entry_logged = False
@@ -605,6 +654,9 @@ def run_rt_scenario(
 
         gyro_meas = gyro_true + rng.normal(0.0, 0.004, size=3)
         accel_meas = accel_true + rng.normal(0.0, 0.06, size=3)
+        if cfg.imu_pitch_bias_deg != 0.0:
+            # 模拟前胸 IMU 安装静态俯仰零偏（正 pitch_bias 对应观测俯仰偏正）
+            accel_meas = R_imu_pitch_bias.T @ accel_meas
 
         # 上位机门控重力估计器在所有状态下持续运行（含 pd_stand）
         g_torso_filter = gravity_filter.update(gyro_meas, accel_meas, 0.001)
@@ -649,6 +701,9 @@ def run_rt_scenario(
                 if phase_elapsed >= cfg.wait_s:
                     rt_phase = "FORWARD" if policy_ready else "SETTLING"
                     phase_start_tick = tick
+                    if rt_phase == "FORWARD" and forward_entry_tick is None:
+                        forward_entry_tick = tick
+                        forward_start_knees = (float(q[l_knee_idx]), float(q[r_knee_idx]))
             elif rt_phase == "FORWARD":
                 rt_cmd_vx = cfg.forward_speed
                 if (not policy_ready) or phase_elapsed >= cfg.forward_s:
@@ -826,6 +881,34 @@ def run_rt_scenario(
                 forward_vx_samples.append(act_vx)
             if rt_phase == "SETTLING" and (tick - phase_start_tick) >= 3000:
                 settle_vx_samples.append(act_vx)
+            if (rt_phase == "SETTLING" and (tick - phase_start_tick) >= 3000) or rt_phase == "HOLD_SUPER29":
+                if tick % 20 == 0:
+                    settle_post3s_tilt_samples.append(tilt_deg)
+                    settle_post3s_lumb_roll_samples.append(abs(float(q[lumbar_idx[1]])))
+                    settle_post3s_speed_samples.append(math.hypot(act_vx, act_vy))
+
+            # 步态净空与首步起膝/防拖尖采样（50 Hz，与真机诊断同频）
+            if tick % 20 == 0 and forward_entry_tick is not None:
+                l_clr_mm, l_tmh_mm = _foot_clearance_and_pitch_mm(left_sole_geom)
+                r_clr_mm, r_tmh_mm = _foot_clearance_and_pitch_mm(right_sole_geom)
+                if rt_phase == "FORWARD":
+                    dt_fwd_ms = tick - forward_entry_tick
+                    if first_step_tick is None:
+                        lk_inc = float(q[l_knee_idx]) - forward_start_knees[0]
+                        rk_inc = float(q[r_knee_idx]) - forward_start_knees[1]
+                        if lk_inc >= 0.12 or rk_inc >= 0.12 or max(l_clr_mm, r_clr_mm) >= 10.0:
+                            first_step_tick = tick
+                    if first_step_tick is not None and (tick - first_step_tick) <= 450:
+                        first_step_samples.append(
+                            ((tick - first_step_tick) * 0.001, l_clr_mm, l_tmh_mm, r_clr_mm, r_tmh_mm)
+                        )
+                    if dt_fwd_ms >= 1000:
+                        walk_sole_clearance_mm_samples.append(max(l_clr_mm, r_clr_mm))
+                        ankle_rel_mm = (
+                            abs(float(data.xpos[l_ankle_body_id, 2] - data.xpos[r_ankle_body_id, 2]))
+                            * 1000.0
+                        )
+                        walk_ankle_rel_clearance_mm_samples.append(ankle_rel_mm)
 
         if tick % 20 == 0:
             fp_deg, fr_deg = gravity_to_pitch_roll_deg(g_torso_filter)
@@ -893,6 +976,64 @@ def run_rt_scenario(
             writer.writeheader()
             writer.writerows(csv_rows)
 
+    # 汇总 4 项步态硬门禁指标（对齐 exp_sm_f1_4.3 验收标准）
+    first_step_resp_s = (
+        round((first_step_tick - forward_entry_tick) * 0.001, 3)
+        if (first_step_tick is not None and forward_entry_tick is not None)
+        else None
+    )
+    first_step_swing_side: str | None = None
+    first_step_peak_clr_mm = 0.0
+    first_step_min_tmh_mm: float | None = None
+    if first_step_samples:
+        l_peak = max(s[1] for s in first_step_samples)
+        r_peak = max(s[3] for s in first_step_samples)
+        if l_peak >= r_peak:
+            first_step_swing_side = "left"
+            first_step_peak_clr_mm = l_peak
+            # 取首步前半段起脚阶段（0~0.30s）的最小 toe-heel 差，抓拖尖瞬间
+            first_step_min_tmh_mm = min(s[2] for s in first_step_samples if s[0] <= 0.30)
+        else:
+            first_step_swing_side = "right"
+            first_step_peak_clr_mm = r_peak
+            first_step_min_tmh_mm = min(s[4] for s in first_step_samples if s[0] <= 0.30)
+
+    walk_sole_clr_p90_mm = (
+        round(float(np.percentile(walk_sole_clearance_mm_samples, 90)), 2)
+        if walk_sole_clearance_mm_samples
+        else 0.0
+    )
+    walk_ankle_rel_p90_mm = (
+        round(float(np.percentile(walk_ankle_rel_clearance_mm_samples, 90)), 2)
+        if walk_ankle_rel_clearance_mm_samples
+        else 0.0
+    )
+    settle_post3s_max_tilt = (
+        round(float(max(settle_post3s_tilt_samples)), 2) if settle_post3s_tilt_samples else 99.0
+    )
+    settle_post3s_max_lr = (
+        round(float(max(settle_post3s_lumb_roll_samples)), 4)
+        if settle_post3s_lumb_roll_samples
+        else 9.0
+    )
+    settle_post3s_mean_spd = (
+        round(float(np.mean(settle_post3s_speed_samples)), 4)
+        if settle_post3s_speed_samples
+        else 9.0
+    )
+
+    gate_first_step_resp = first_step_resp_s is not None and first_step_resp_s < 0.50
+    gate_no_toe_drag = first_step_min_tmh_mm is not None and first_step_min_tmh_mm >= -10.0
+    gate_walk_clearance = walk_ankle_rel_p90_mm >= 22.0
+    gate_settle_3s = (
+        (not fell)
+        and (fault is None)
+        and bool(settle_post3s_tilt_samples)
+        and settle_post3s_max_tilt <= 6.0
+        and settle_post3s_max_lr <= 0.20
+        and settle_post3s_mean_spd <= 0.05
+    )
+
     summary = {
         "scenario": cfg.name,
         "forward_speed_cmd": cfg.forward_speed,
@@ -900,6 +1041,7 @@ def run_rt_scenario(
         "ankle_guard_enabled": cfg.ankle_guard_enabled,
         "auto_return_stand": cfg.auto_return_stand,
         "dcu_roll_bias_deg": cfg.dcu_roll_bias_deg,
+        "imu_pitch_bias_deg": cfg.imu_pitch_bias_deg,
         "entry_filter_roll_deg": round(entry_filter_roll, 3),
         "entry_biased_quat_roll_deg": round(entry_quat_roll, 3),
         "fell": fell,
@@ -914,6 +1056,26 @@ def run_rt_scenario(
         "worst_ankle_arg": round(worst_ankle_arg, 4),
         "min_ankle_fk_margin_rad": round(min_ankle_margin, 4),
         "ankle_wall_active_ms": wall_active_ticks,
+        "first_step_response_s": first_step_resp_s,
+        "first_step_swing_side": first_step_swing_side,
+        "first_step_peak_clearance_mm": round(first_step_peak_clr_mm, 2),
+        "first_step_min_toe_minus_heel_mm": (
+            round(first_step_min_tmh_mm, 2) if first_step_min_tmh_mm is not None else None
+        ),
+        "walk_ankle_rel_clearance_p90_mm": walk_ankle_rel_p90_mm,
+        "walk_sole_min_clearance_p90_mm": walk_sole_clr_p90_mm,
+        "settle_post3s_max_tilt_deg": settle_post3s_max_tilt,
+        "settle_post3s_max_lumbar_roll_rad": settle_post3s_max_lr,
+        "settle_post3s_mean_speed_mps": settle_post3s_mean_spd,
+        "gait_gates": {
+            "first_step_lt_0p50s": gate_first_step_resp,
+            "first_step_no_toe_drag": gate_no_toe_drag,
+            "walk_clearance_p90_ge_22mm": gate_walk_clearance,
+            "settled_within_3s": gate_settle_3s,
+        },
+        "gait_gates_pass": bool(
+            gate_first_step_resp and gate_no_toe_drag and gate_walk_clearance and gate_settle_3s
+        ),
     }
     return summary, frames
 
@@ -941,17 +1103,31 @@ def main() -> None:
     )
     parser.add_argument("--forward-speed", type=float, default=0.60)
     parser.add_argument("--bias-deg", type=float, default=-4.0)
+    parser.add_argument("--pitch-bias-deg", type=float, default=0.0, help="注入前胸 IMU 静态俯仰零偏 (deg)")
     parser.add_argument("--fps", type=int, default=50)
     parser.add_argument("--model", type=str, default=None, help="覆盖 rl_x1.yaml 中的 active_model（如 4.1r / 4.2）")
+    parser.add_argument("--policy", type=Path, default=None, help="直接指定 super_29.onnx 路径（覆盖 --model）")
+    parser.add_argument("--params", type=Path, default=None, help="直接指定 params.yaml 路径（覆盖 --model）")
+    parser.add_argument("--after-only", action="store_true", help="仅运行优化后真机链路并输出 4 项步态硬门禁")
     parser.add_argument("--no-video", action="store_true")
     parser.add_argument("--sweep-speeds", action="store_true")
     args = parser.parse_args()
 
     global POLICY_ONNX, PARAMS_YAML
-    chosen_model, POLICY_ONNX, PARAMS_YAML = resolve_super29_policy(
-        yaml.safe_load(RL_X1_YAML.read_text(encoding="utf-8")), args.model
-    )
-    print(f"[RT-Sim] Active super_29 model = {chosen_model} ({POLICY_ONNX.relative_to(DEPLOY_ROOT)})", flush=True)
+    if args.policy is not None:
+        POLICY_ONNX = args.policy.resolve()
+        if args.params is not None:
+            PARAMS_YAML = args.params.resolve()
+        else:
+            cand = POLICY_ONNX.parent / "params.yaml"
+            if cand.exists():
+                PARAMS_YAML = cand
+        print(f"[RT-Sim] Custom policy = {POLICY_ONNX} (params = {PARAMS_YAML})", flush=True)
+    else:
+        chosen_model, POLICY_ONNX, PARAMS_YAML = resolve_super29_policy(
+            yaml.safe_load(RL_X1_YAML.read_text(encoding="utf-8")), args.model
+        )
+        print(f"[RT-Sim] Active super_29 model = {chosen_model} ({POLICY_ONNX.relative_to(DEPLOY_ROOT)})", flush=True)
 
     args.out.mkdir(parents=True, exist_ok=True)
 
@@ -966,9 +1142,45 @@ def main() -> None:
                 forward_speed=spd,
                 auto_return_stand=False,
                 dcu_roll_bias_deg=args.bias_deg,
+                imu_pitch_bias_deg=args.pitch_bias_deg,
             )
             stats, _ = run_rt_scenario(s_cfg, render=False)
             print(json.dumps(stats, ensure_ascii=False))
+        return
+
+    after_cfg = ScenarioConfig(
+        name="after_opt",
+        title=f"AFTER OPT (Gated Filter + AnkleGuard + Hold {args.forward_speed:.2f}m/s)",
+        use_gravity_filter=True,
+        ankle_guard_enabled=True,
+        use_tight_ankle_limits=True,
+        forward_speed=args.forward_speed,
+        auto_return_stand=False,
+        dcu_roll_bias_deg=args.bias_deg,
+        imu_pitch_bias_deg=args.pitch_bias_deg,
+    )
+
+    if args.after_only:
+        print("[RT-Sim] Running AFTER optimization scenario (gait gate check)...", flush=True)
+        after_stats, after_frames = run_rt_scenario(
+            after_cfg,
+            render=not args.no_video,
+            width=640,
+            height=480,
+            fps=args.fps,
+            csv_path=args.out / "rt_walk_after_opt.csv",
+        )
+        print("AFTER :", json.dumps(after_stats, ensure_ascii=False), flush=True)
+        if not args.no_video:
+            opt_mp4 = args.out / "rt_walk_after_opt.mp4"
+            write_video(opt_mp4, after_frames, args.fps)
+            print(f"[RT-Sim] Saved {opt_mp4}", flush=True)
+        summary_path = args.out / "rt_walk_summary.json"
+        summary_path.write_text(
+            json.dumps({"after": after_stats}, indent=2, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        print(f"[RT-Sim] Saved {summary_path}", flush=True)
         return
 
     before_cfg = ScenarioConfig(
@@ -980,16 +1192,7 @@ def main() -> None:
         forward_speed=0.60,
         auto_return_stand=True,
         dcu_roll_bias_deg=args.bias_deg,
-    )
-    after_cfg = ScenarioConfig(
-        name="after_opt",
-        title=f"AFTER OPT (Gated Filter + AnkleGuard + Hold {args.forward_speed:.2f}m/s)",
-        use_gravity_filter=True,
-        ankle_guard_enabled=True,
-        use_tight_ankle_limits=True,
-        forward_speed=args.forward_speed,
-        auto_return_stand=False,
-        dcu_roll_bias_deg=args.bias_deg,
+        imu_pitch_bias_deg=args.pitch_bias_deg,
     )
 
     print("[RT-Sim] Running BEFORE optimization baseline...", flush=True)

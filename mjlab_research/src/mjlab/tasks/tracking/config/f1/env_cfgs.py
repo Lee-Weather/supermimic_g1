@@ -72,11 +72,12 @@ def weichai_f1_29_flat_tracking_env_cfg(
     2: (-0.05, 0.05),
   }
 
-  # F1 4.2 真机鲁棒物理 DR（均为 startup 持久参数，同步接入 SimContext 供 World Model 建模）
+  # F1 4.3 真机鲁棒物理 DR（均为 startup 持久参数，同步接入 SimContext 101D 供 World Model 建模）
   # play=True 时保持事件注册以对齐 SimContext 维度，但范围收窄到标称单点
+  # 4.3 回调脚踝 PD 与下肢摩擦/阻尼至硬地面真机实测区间，保留抗扰优势并释放正常步态净空
   leg_lumbar_pd_range = (1.0, 1.0) if play else (0.85, 1.15)
-  ankle_pd_range = (1.0, 1.0) if play else (0.70, 1.30)
-  leg_fric_damp_range = (1.0, 1.0) if play else (0.70, 1.30)
+  ankle_pd_range = (1.0, 1.0) if play else (0.80, 1.20)
+  leg_fric_damp_range = (1.0, 1.0) if play else (0.75, 1.25)
   # pseudo_inertia 的 alpha 对应 mass/inertia 乘以 exp(2*alpha)：[-0.05268, 0.04766] ≈ [0.90, 1.10]
   mass_alpha_range = (0.0, 0.0) if play else (-0.05268, 0.04766)
 

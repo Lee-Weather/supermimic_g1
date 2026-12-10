@@ -92,18 +92,20 @@ class SuperMimicRunnerCfg:
   ('return' drives mjlab's 'external' mode)."""
   return_sampler: ReturnSamplerCfg = field(default_factory=ReturnSamplerCfg)
 
-  # F1 4.2 真机鲁棒项（IMU 静态偏置与因果延迟仅在 actor_obs='proprio' 时生效）
-  imu_gravity_bias_deg: tuple[float, float] = (3.5, 2.5)
+  # F1 4.3 真机鲁棒项（IMU 静态偏置与因果延迟仅在 actor_obs='proprio' 时生效）
+  # 按 real_data1210 硬地面实测回调：保留 pitch 3.5° 覆盖真机 +2.0°~+3.8° 静态俯仰零偏，
+  # 收窄 roll 偏置、动作延迟概率与想象推扰强度，避免过度保守压低步态净空。
+  imu_gravity_bias_deg: tuple[float, float] = (3.5, 1.5)
   """回合级静态重力旋转偏置半宽 (pitch_deg, roll_deg)，对抗前胸 IMU 安装零偏与腰部反算残差。"""
   imu_gyro_bias_radps: float = 0.03
   """回合级三轴陀螺仪静态零偏半宽 (rad/s)。"""
-  action_delay_prob: float = 0.5
+  action_delay_prob: float = 0.3
   """轨迹级 1 步（20 ms）动作延迟概率（0~1 步因果解耦延迟，不污染 World Model）。"""
-  imagination_push_prob: float = 0.35
+  imagination_push_prob: float = 0.15
   """World Model 想象 rollout 期间施加单次轻量脉冲推扰的概率（不污染真实仿真 Buffer）。"""
-  imagination_push_lin_vel: float = 0.20
+  imagination_push_lin_vel: float = 0.12
   """想象期脉冲推扰的水平线速度半宽 Δv_b_xy (m/s)。"""
-  imagination_push_ang_vel: float = 0.25
+  imagination_push_ang_vel: float = 0.15
   """想象期脉冲推扰的角速度半宽 Δw_b (rad/s)。"""
 
 
