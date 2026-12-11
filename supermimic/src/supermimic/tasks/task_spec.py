@@ -195,8 +195,9 @@ elif _VEL_PROFILE == "f1_walk":
   _VEL_X_RANGE = (-0.7, 1.1)
   _VEL_Y_RANGE = (-0.5, 0.5)
   _VEL_WZ_RANGE = (-2.0, 2.0)
-  # 4.2 进一步收紧 vy 命令噪声至 0.03，缩小 ±0.20 m/s 低速侧移死区并保持低速直行纯净
-  _VEL_NOISE = (0.08, 0.03, 0.2)
+  # 4.4s 配合 walk_pure_v0.2s（+slowly_walk_v0）收紧低速 vx/wz 噪声至 (0.05, 0.03, 0.15)，
+  # 避免 0.15~0.35 m/s 慢走与慢转向被过宽命令噪声淹没，提升低速线性分辨率。
+  _VEL_NOISE = (0.05, 0.03, 0.15)
 else:
   _VEL_X_RANGE = (-1.5, 1.5)
   _VEL_Y_RANGE = (-0.5, 0.5)
