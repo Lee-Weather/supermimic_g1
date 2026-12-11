@@ -132,20 +132,36 @@ def make_velocity_task(
   def _clamp(cmd):
     return torch.clamp(cmd, lo.to(cmd.device), hi.to(cmd.device))
 
-  def _centered_mean(track, motion_times):
+  def _centered_mean(track, motion_times, motion_ends):
     if window_frames <= 1:
       return track[motion_times]
     half = window_frames // 2
+    # 按 motion_ends 严格将居中滑窗钳制在当前 clip [clip_start, clip_end] 内部，
+    # 彻底消除短片段拼接后的跨 clip 速度标签污染（纯张量，兼容 CUDA Graph）。
+    clip_idx = torch.searchsorted(motion_ends, motion_times, right=True).clamp(
+      max=motion_ends.numel() - 1
+    )
+    clip_end = motion_ends[clip_idx] - 1
+    prev_idx = (clip_idx - 1).clamp(min=0)
+    clip_start = torch.where(
+      clip_idx > 0, motion_ends[prev_idx], torch.zeros_like(clip_end)
+    )
     offsets = (
       torch.arange(window_frames, device=motion_times.device, dtype=motion_times.dtype)
       - half
     )
-    idx = (motion_times.unsqueeze(-1) + offsets).clamp(min=0, max=track.shape[0] - 1)
+    idx = (motion_times.unsqueeze(-1) + offsets).clamp(
+      min=clip_start.unsqueeze(-1), max=clip_end.unsqueeze(-1)
+    )
     return track[idx].mean(dim=1)
 
   def _body_frame_cmd(motion, times, quat):
-    v_b = quat_apply_inverse(quat, _centered_mean(motion.root_lin_vel_w, times))
-    w_b = quat_apply_inverse(quat, _centered_mean(motion.root_ang_vel_w, times))
+    v_b = quat_apply_inverse(
+      quat, _centered_mean(motion.root_lin_vel_w, times, motion.motion_ends)
+    )
+    w_b = quat_apply_inverse(
+      quat, _centered_mean(motion.root_ang_vel_w, times, motion.motion_ends)
+    )
     return torch.stack([v_b[:, 0], v_b[:, 1], w_b[:, 2]], dim=-1)
 
   def extract(motion, motion_times, aux_state):
@@ -195,9 +211,8 @@ elif _VEL_PROFILE == "f1_walk":
   _VEL_X_RANGE = (-0.7, 1.1)
   _VEL_Y_RANGE = (-0.5, 0.5)
   _VEL_WZ_RANGE = (-2.0, 2.0)
-  # 4.4s 配合 walk_pure_v0.2s（+slowly_walk_v0）收紧低速 vx/wz 噪声至 (0.05, 0.03, 0.15)，
-  # 避免 0.15~0.35 m/s 慢走与慢转向被过宽命令噪声淹没，提升低速线性分辨率。
-  _VEL_NOISE = (0.05, 0.03, 0.15)
+  # 回调 vx/wz 噪声至 (0.08, 0.03, 0.20)（4.3 已验证可兼顾低速跟速邻域平滑与慢侧移双破冰）
+  _VEL_NOISE = (0.08, 0.03, 0.20)
 else:
   _VEL_X_RANGE = (-1.5, 1.5)
   _VEL_Y_RANGE = (-0.5, 0.5)
