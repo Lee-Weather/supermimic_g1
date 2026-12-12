@@ -167,6 +167,8 @@ def make_velocity_task(
   def extract(motion, motion_times, aux_state):
     cmd = _body_frame_cmd(motion, motion_times, aux_state[:, 3:7])
     noise = (torch.rand_like(cmd) * 2 - 1) * noise_half.to(cmd.device)
+    if hasattr(motion, "f45_still"):
+      return _clamp((cmd + noise).masked_fill(motion.f45_still[motion_times, None], 0.))
     return _clamp(cmd + noise)
 
   def precompute_replay_goal(motion):

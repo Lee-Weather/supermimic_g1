@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import os
 import shutil
 import time
@@ -51,6 +52,9 @@ ActorCriticCfg = Annotated[
 
 @dataclass
 class SuperMimicRunnerCfg:
+  f45_group: str = ""
+  f45_parent: str = ""
+  f45_seed: int = 17
   wandb_project: str = "supermimic"
   run_name: str | None = None
   wandb_run_path: str | None = None
@@ -280,6 +284,9 @@ class SuperMimicRunner:
   def _init_common(self) -> None:
     wm = build_world_model(self.cfg, self.env, self.device)
     self._wm = wm
+    if self.cfg.f45_group:
+      from supermimic.f45 import load_world
+      load_world(wm, self.cfg.f45_parent)
     self._representation = wm.representation
     self._dynamics = wm.dynamics
     self._sim_context = wm.sim_context
@@ -521,6 +528,11 @@ class SuperMimicRunner:
 
   def _init_policy(self) -> None:
     actor = build_actor(self.cfg, self._wm, self.device)
+    self.f45 = None
+    if self.cfg.f45_group:
+      from supermimic.f45 import Walk45, load_actor
+      load_actor(actor, self.cfg.f45_parent)
+      self.f45 = Walk45(self, actor)
     self._active_task_specs = [
       ts for ts in actor.task_specs if self.cfg.slot_mix.get(ts.name, 0.0) > 0.0
     ]
@@ -557,6 +569,7 @@ class SuperMimicRunner:
       imagination_push_lin_vel=self.cfg.imagination_push_lin_vel,
       imagination_push_ang_vel=self.cfg.imagination_push_ang_vel,
     )
+    self.wm_env.f45 = self.f45
     if torch.cuda.is_available():
       self.wm_env.step = torch.compile(self.wm_env.step)
       self.wm_env.reset = torch.compile(self.wm_env.reset)
@@ -663,6 +676,8 @@ class SuperMimicRunner:
         self._sim_last_policy_action = actions.detach().clone()
       # 对本步 reset 的环境重采样回合级静态 IMU 偏置与动作延迟，并清零其 last_policy_action
       self._reset_sim_perturbations(env_mask=dones)
+      if self.f45 is not None:
+        self.f45.reset(dones)
       next_actor = self._align_actor_last_action(next_obs["actor"].to(self.device))
       self._advance_sim_history(next_actor, dones)
       terminated = self.env.unwrapped.termination_manager.terminated
@@ -681,12 +696,16 @@ class SuperMimicRunner:
           truncated & ~clip_end,
         )
         if weights is not None:
+          if self.f45 is not None:
+            weights = self.f45.weights(weights)
           self.motion_cmd.set_sampling_distribution(weights)
 
     self._flush_normalization()
     return self.env.num_envs
 
   def _update_actor_normalization(self, actor_inputs: tuple[TensorDict, ...]) -> None:
+    if self.policy_learner.warming:
+      return
     self.policy_learner.actor.train()
     for actor_td in actor_inputs:
       self.policy_learner.actor.update_normalization(actor_td)
@@ -694,6 +713,14 @@ class SuperMimicRunner:
   def run(self) -> None:
     log_dir = self._create_log_dir()
     self._init_wandb(log_dir)
+    if self.f45 is not None:
+      self.policy_learner.set_warming(True)
+      self.f45.curriculum(0)
+      self.motion_cmd.set_sampling_distribution(
+        self.f45.weights(torch.ones_like(self.f45.bin_labels, dtype=torch.float32)))
+      torch.save(self.policy_learner.actor.state_dict(), log_dir / "actor_initial.pt")
+      torch.save(self._wm.bundle(), log_dir / "world_model_initial.pt")
+      torch.save(self.policy_learner.critic.state_dict(), log_dir / "critic_initial.pt")
 
     self.env.reset()
     self._seed_sim_history()
@@ -718,6 +745,12 @@ class SuperMimicRunner:
     upload: Future | None = None
 
     for step in range(self.cfg.max_iterations):
+      if self.f45 is not None:
+        self.f45.curriculum(step)
+        if step == (40 if self.f45.smoke else 1000):
+          from supermimic.f45 import check_frozen
+          check_frozen(self.policy_learner.actor, log_dir)
+          self.policy_learner.set_warming(False)
       num_collected_steps += self.step()
 
       for _ in range(should_train(step)):
@@ -767,7 +800,17 @@ class SuperMimicRunner:
         policy_learn_time = 0
         num_collected_steps = 0
 
-      if step % self.cfg.save_interval == 0:
+      done = step + 1
+      if self.f45 is not None and (done % 200 == 0 or done == 40):
+        values = {k: float(v) for k, v in loss_dict.items() if k.startswith("Policy/")}
+        if not all(math.isfinite(v) for v in values.values()):
+          raise FloatingPointError(values)
+        print("[4.5] progress", done, time.time(), values,
+              "resets", self.f45.samples.tolist(), flush=True)
+      save_step = done if self.f45 is not None else step
+      if save_step % self.cfg.save_interval == 0 or (
+        self.f45 is not None and done == self.cfg.max_iterations
+      ):
         assert wandb.run is not None  # _init_wandb ran before the loop
         # The previous version must be logged before its files are overwritten.
         if upload is not None:
@@ -786,7 +829,7 @@ class SuperMimicRunner:
         # while in-place overwrites of the same filename were never uploaded in practice.
         for src in list(checkpoint_files):
           stem = Path(src).stem
-          versioned = log_dir / f"{stem}_{step:07d}.pt"
+          versioned = log_dir / f"{stem}_{save_step:07d}.pt"
           if not versioned.exists():
             shutil.copy2(src, versioned)
             checkpoint_files.append(str(versioned))

@@ -201,6 +201,8 @@ class PdGainsSpec(SimContextSpec):
   def read(self, env: ManagerBasedRlEnv) -> torch.Tensor:
     if self._ctrl_ids is None or self._default_kp is None or self._default_neg_kd is None:
       raise RuntimeError(f"PdGainsSpec({self.name}).read() called before bind()")
+    if hasattr(self, "original"):
+      return self.original
     kp_scale = env.sim.model.actuator_gainprm[:, self._ctrl_ids, 0] / self._default_kp
     kd_scale = env.sim.model.actuator_biasprm[:, self._ctrl_ids, 2] / self._default_neg_kd
     return torch.cat([kp_scale, kd_scale], dim=-1)
@@ -312,6 +314,9 @@ class SimContext(nn.Module):
       ("body_mass_scale", lambda: BodyMassScaleSpec("body_mass_scale")),
     )
     specs = [make() for name, make in factories if name in env.cfg.events]
+    if "f45" in env.cfg.events:
+      from supermimic.f45 import OutputSpec
+      specs.append(OutputSpec())
     if not specs:
       raise RuntimeError(
         "No sim_ctx specs derived from env.cfg.events. "

@@ -19,6 +19,7 @@ import csv
 import json
 import math
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -410,6 +411,7 @@ class ScenarioConfig:
     settle_s: float = 8.0
     post_hold_s: float = 2.5
     seed: int = 42
+    policy_delay_ms: int = 0  # 仅用于仿真敏感性测试，推理完成前保持上一次目标
 
 
 def load_pd_stand_profile(rl_cfg: dict, joint_names: list[str]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -461,9 +463,13 @@ def run_rt_scenario(
     height: int = 480,
     fps: int = 50,
     csv_path: Path | None = None,
+    torque_trace: list | None = None,
+    configure_model: Callable[[mujoco.MjModel, list[str]], None] | None = None,
 ) -> tuple[dict, list[np.ndarray]]:
     """执行单次按下 RT 键全流程 1 kHz 闭环仿真。"""
     model, joint_names = build_f1_torque_model(DEFAULT_XML, timestep=0.001)
+    if configure_model is not None:
+        configure_model(model, joint_names)
     data = mujoco.MjData(model)
     foot_parts = collect_foot_meshes(model)
 
@@ -562,6 +568,9 @@ def run_rt_scenario(
     hist_ring: np.ndarray | None = None
     last_action = np.zeros(29, dtype=np.float32)
     target_s29 = q0.copy()
+    if not 0 <= cfg.policy_delay_ms < 20:
+        raise ValueError("policy_delay_ms must be within one 20 ms inference period")
+    pending_target = None
     cmd_slewed = np.zeros(3, dtype=np.float64)
     cmd_slew_rate = np.array([0.50, 0.30, 0.50], dtype=np.float64)
 
@@ -798,7 +807,10 @@ def run_rt_scenario(
                 # 施加并联脚踝耦合目标包络限幅
                 tgt[la_p], tgt[la_r] = ankle_guard.clamp_target(tgt[la_p], tgt[la_r])
                 tgt[ra_p], tgt[ra_r] = ankle_guard.clamp_target(tgt[ra_p], tgt[ra_r])
-                target_s29 = tgt
+                pending_target = tgt
+            if fault is None and pending_target is not None and s29_tick == cfg.policy_delay_ms:
+                target_s29 = pending_target
+                pending_target = None
                 s29_started = True
             s29_tick = (s29_tick + 1) % 20
 
@@ -872,6 +884,10 @@ def run_rt_scenario(
         tilt_deg = math.degrees(math.acos(gz_true))
 
         if tick >= rt_press_tick:
+            if torque_trace is not None:
+                # tau 为最终限幅前需求（脚踝已做局部限幅），qfrc_actuator 为实际关节广义力。
+                torque_trace.append((tick - rt_press_tick, rt_phase, float(cmd_slewed[0]),
+                                     tilt_deg, tau.copy(), data.qfrc_actuator[6:35].copy()))
             max_tilt_deg = max(max_tilt_deg, tilt_deg)
             min_z_m = min(min_z_m, rz)
             if not fell and (tilt_deg > 55.0 or rz < 0.35):

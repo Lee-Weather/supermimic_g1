@@ -72,12 +72,21 @@ class BpttPolicyLearner:
     self.wm_env = wm_env
     self.cfg = cfg
     self.actor_params = list(self.actor.parameters())
+    self.warming = False
+    self.f45_enabled = getattr(wm_env, "f45", None) is not None
+    actor_lr = 5e-5 if self.f45_enabled else self.cfg.lr
     self.actor_optimizers = build_optimizers(
-      [self.actor], self.cfg.lr, betas=(0.9, self.cfg.beta2), device=device
+      [self.actor], actor_lr, betas=(0.9, self.cfg.beta2), device=device
     )
     self._rollout_actor = (
       torch.compile(self.actor) if torch.device(device).type == "cuda" else self.actor
     )
+    self._captured_update = CapturedUpdate(self._update_from, self._graph_state)
+
+  def set_warming(self, warming: bool) -> None:
+    # The optimizer branch is fixed when the CUDA graph is recorded.
+    self.warming = warming
+    self.actor.requires_grad_(not warming)
     self._captured_update = CapturedUpdate(self._update_from, self._graph_state)
 
   def update(self, starts: Iterable[TensorDict]) -> dict[str, torch.Tensor]:
@@ -102,10 +111,13 @@ class BpttPolicyLearner:
     obs = self.wm_env.reset(start)
     ret, aux_loss, survival = 0.0, 0.0, 1.0
     rollout: list[TensorDict] = []
+    metrics = []
     for t in range(cfg.horizon):
       with torch.autocast("cuda", torch.bfloat16, enabled=obs.is_cuda):
         actions = self._rollout_actor(obs).float()
       next_obs, reward, term_prob = self.wm_env.step(actions)
+      if self.f45_enabled:
+        metrics.append(self.wm_env.f45_stats)
       step = {"critic": obs["critic"], "reward": reward, "done": term_prob}
       rollout.append(TensorDict(step, batch_size=reward.shape).detach())
       ret = ret + cfg.gamma**t * survival * reward
@@ -115,10 +127,17 @@ class BpttPolicyLearner:
       obs = next_obs
     ret = ret + self._bootstrap(obs, survival, term_prob)
     loss = (-ret + aux_loss).mean()
-    grad_norm = _optimize_step(
+    grad_norm = loss.new_zeros(()) if self.warming else _optimize_step(
       self.actor_optimizers, loss, self.actor_params, 1.0, cfg.grad_clip_value
     )
+    stats = {}
+    if metrics:
+      stacked = torch.stack(metrics)
+      stats = dict(zip(("gait", "stand_raw", "load_raw", "tau", "stand_gate"),
+                       stacked.mean(0).unbind(), strict=True))
+      stats["tau"] = stacked[:, 3].amax()
     return {
+      **stats,
       "return": ret.mean().detach(),
       "grad_norm": grad_norm,
       **self._fit_critic(rollout, obs),

@@ -47,6 +47,7 @@ class WorldModelEnv:
   ) -> None:
     assert task_specs[0].name == "motion", "task_specs[0] must be the motion task"
     self.dynamics = dynamics
+    self.f45 = None
     self.representation = representation
     self.task_specs = task_specs
     self.history_length = history_length
@@ -149,6 +150,7 @@ class WorldModelEnv:
       self._delayed_action = actions
     else:
       exec_actions = actions
+    before = self.joint_state
     self.aux_state, self.rep_state = self.dynamics(
       self.rep_state, exec_actions, self.aux_state, self.sim_ctx
     )
@@ -182,6 +184,12 @@ class WorldModelEnv:
       self.last_actions,
       *self._ref_body_state,
     )
+    if self.f45 is not None:
+      penalty, self.f45_stats = self.f45.penalty(
+        self.motion_times, self.representation.world_frame_bodies(self.aux_state, self.rep_state),
+        self._ref_body_state, before, self.joint_state, exec_actions, self.sim_ctx,
+      )
+      rewards = rewards - self.representation.dt * penalty
     self.last_actions = actions
 
     self._compute_commands()

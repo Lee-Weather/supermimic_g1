@@ -24,6 +24,7 @@ import csv
 import re
 import sys
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 import imageio.v2 as imageio
@@ -510,6 +511,62 @@ def parse_script(text: str) -> list[tuple[float, float, float]]:
     return cmds
 
 
+class LumbarZeroEffortGuard:
+    """Latch zero actuator effort after the deployment lumbar limit is held for 10 ms."""
+
+    # Match the measured angle limits in the super_29 deployment package.
+    LIMITS = (
+        ("lumbar_roll_joint", -0.28, 0.28),
+        ("lumbar_pitch_joint", -0.16, 0.65),
+    )
+
+    def __init__(self, model: mujoco.MjModel, data: mujoco.MjData) -> None:
+        self.model = model
+        self.data = data
+        self.limits = [
+            (name, int(model.joint(name).qposadr[0]), lower, upper)
+            for name, lower, upper in self.LIMITS
+        ]
+        self.required_samples = int(np.ceil(0.010 / model.opt.timestep - 1e-12))
+        self.start_time = data.time
+        self.fault_time_s: float | None = None
+        self.contact_samples = 0
+
+    @property
+    def latched(self) -> bool:
+        return self.fault_time_s is not None
+
+    @contextmanager
+    def _without_actuation(self):
+        flags = self.model.opt.disableflags
+        self.data.ctrl.fill(0.0)
+        self.model.opt.disableflags = flags | int(mujoco.mjtDisableBit.mjDSBL_ACTUATION)
+        try:
+            yield
+        finally:
+            self.model.opt.disableflags = flags
+
+    def step(self) -> None:
+        if self.latched:
+            with self._without_actuation():
+                mujoco.mj_step(self.model, self.data)
+            return
+
+        mujoco.mj_step(self.model, self.data)
+        exceeded = [
+            (name, self.data.qpos[index])
+            for name, index, lower, upper in self.limits
+            if self.data.qpos[index] <= lower or self.data.qpos[index] >= upper
+        ]
+        self.contact_samples = self.contact_samples + 1 if exceeded else 0
+        if self.contact_samples >= self.required_samples:
+            self.fault_time_s = float(self.data.time - self.start_time)
+            with self._without_actuation():
+                mujoco.mj_forward(self.model, self.data)
+            joints = ", ".join(f"{name}={angle:+.4f} rad" for name, angle in exceeded)
+            print(f"[local-replay] ZERO EFFORT latched at {self.fault_time_s:.3f}s ({joints})", flush=True)
+
+
 def run_segment(
     model: mujoco.MjModel,
     data: mujoco.MjData,
@@ -540,14 +597,16 @@ def run_segment(
     vx_list, vy_list, wz_list, z_list, tilt_list = [], [], [], [], []
     resets = 0
     obs_buf = SensorHistoryBuffer(policy.obs_mode, policy.history_length, default_q)
+    guard = LumbarZeroEffortGuard(model, data)
 
     for step in range(steps):
-        obs_in = obs_buf.observe(data)
-        action = policy(goal, obs_in)
-        obs_buf.record_action(action)
-        data.ctrl[:] = default_q + action_scale * action.astype(np.float64)
+        if not guard.latched:
+            obs_in = obs_buf.observe(data)
+            action = policy(goal, obs_in)
+            obs_buf.record_action(action)
+            data.ctrl[:] = default_q + action_scale * action.astype(np.float64)
         for _ in range(substeps):
-            mujoco.mj_step(model, data)
+            guard.step()
 
         # 采集执行完本步后的机体系速度、高度与躯干倾角
         rot_after = quat_mat(data.qpos[3:7])
@@ -567,11 +626,12 @@ def run_segment(
         positions.append(data.qpos[0:2].copy())
 
         # 跌倒检测（对齐 tracking 终止门限：倾角 > 60° 或 骨盆高度 < 0.30 m）
-        if tilt_deg > 60.0 or rz < 0.30:
+        if not guard.latched and (tilt_deg > 60.0 or rz < 0.30):
             resets += 1
             place_on_floor(model, data, foot_parts, init_q, init_quat, init_z)
             data.ctrl[:] = default_q
             obs_buf.reset()
+            guard.contact_samples = 0
 
         if record_video and renderer is not None:
             cam.lookat[:] = data.xpos[track_body_id]
@@ -585,7 +645,8 @@ def run_segment(
                         f"CMD  vx {cmd[0]:+.2f}  vy {cmd[1]:+.2f}  wz {cmd[2]:+.2f}",
                         f"ACT  vx {act_vx:+.2f}  vy {act_vy:+.2f}  wz {act_wz:+.2f}",
                         f"t={step * 0.02:5.2f}s/{steps * 0.02:.1f}s  z={rz:.2f}m  "
-                        f"tilt={tilt_deg:4.1f}deg  resets={resets}  [local]",
+                        f"tilt={tilt_deg:4.1f}deg  resets={resets}"
+                        + ("  ZERO EFFORT" if guard.latched else "  [local]"),
                     ],
                     scale=1,
                 )
@@ -597,6 +658,8 @@ def run_segment(
     skip = 50 if len(vx_list) > 100 else 0
     stats = {
         "resets": resets,
+        "zero_effort_latched": guard.latched,
+        "zero_effort_time_s": guard.fault_time_s,
         "min_z_m": float(np.min(z_list)),
         "max_tilt_deg": float(np.max(tilt_list)),
         "mean_vx_mps": float(np.mean(vx_list[skip:])),
@@ -641,6 +704,7 @@ def run_continuous(
     total_resets = 0
     global_step = 0
     obs_buf = SensorHistoryBuffer(policy.obs_mode, policy.history_length, default_q)
+    guard = LumbarZeroEffortGuard(model, data)
 
     writer = imageio.get_writer(
         str(video_path),
@@ -657,12 +721,13 @@ def run_continuous(
             stage_resets = 0
 
             for local_step in range(steps_per_stage):
-                obs_in = obs_buf.observe(data)
-                action = policy(goal, obs_in)
-                obs_buf.record_action(action)
-                data.ctrl[:] = default_q + action_scale * action.astype(np.float64)
+                if not guard.latched:
+                    obs_in = obs_buf.observe(data)
+                    action = policy(goal, obs_in)
+                    obs_buf.record_action(action)
+                    data.ctrl[:] = default_q + action_scale * action.astype(np.float64)
                 for _ in range(substeps):
-                    mujoco.mj_step(model, data)
+                    guard.step()
 
                 rot_after = quat_mat(data.qpos[3:7])
                 lin_b = rot_after.T @ data.qvel[0:3]
@@ -680,12 +745,13 @@ def run_continuous(
                 tilt_list.append(tilt_deg)
                 positions.append(data.qpos[0:2].copy())
 
-                if tilt_deg > 60.0 or rz < 0.30:
+                if not guard.latched and (tilt_deg > 60.0 or rz < 0.30):
                     stage_resets += 1
                     total_resets += 1
                     place_on_floor(model, data, foot_parts, init_q, init_quat, init_z)
                     data.ctrl[:] = default_q
                     obs_buf.reset()
+                    guard.contact_samples = 0
 
                 cam.lookat[:] = data.xpos[track_body_id]
                 cam.lookat[2] = max(0.55, float(data.xpos[track_body_id, 2]))
@@ -702,7 +768,8 @@ def run_continuous(
                             f"ACT  vx {act_vx:+.2f} (1s avg {vx_smooth:+.2f})  vy {act_vy:+.2f}  wz {act_wz:+.2f}",
                             f"t={global_step * 0.02:5.2f}s/{total_sec:.1f}s  "
                             f"stage_t={local_step * 0.02:4.1f}s/{stage_sec:.1f}s  "
-                            f"z={rz:.2f}m  tilt={tilt_deg:4.1f}deg  resets={total_resets}",
+                            f"z={rz:.2f}m  tilt={tilt_deg:4.1f}deg  resets={total_resets}"
+                            + ("  ZERO EFFORT" if guard.latched else ""),
                         ],
                         scale=1,
                     )
@@ -721,7 +788,7 @@ def run_continuous(
             print(
                 f"[sweep] stage {stage_idx + 1}/{len(cmds)} cmd=({cmd[0]:+.2f},{cmd[1]:+.2f},{cmd[2]:+.2f}) "
                 f"t=[{stage_idx * stage_sec:4.1f}s..{(stage_idx + 1) * stage_sec:4.1f}s]: "
-                f"resets={stage_resets} min_z={min_z:.3f}m tilt={max_tilt:4.1f}deg "
+                f"resets={stage_resets} zero_effort={guard.latched} min_z={min_z:.3f}m tilt={max_tilt:4.1f}deg "
                 f"act_vx={mean_vx:+.3f}+/-{std_vx:.3f} vy={mean_vy:+.3f} wz={mean_wz:+.3f} disp={disp:.2f}m",
                 flush=True,
             )
@@ -734,6 +801,8 @@ def run_continuous(
                     "cmd_vy": f"{cmd[1]:+.2f}",
                     "cmd_wz": f"{cmd[2]:+.2f}",
                     "resets": stage_resets,
+                    "zero_effort_latched": guard.latched,
+                    "zero_effort_time_s": guard.fault_time_s,
                     "min_z_m": f"{min_z:.3f}",
                     "max_tilt_deg": f"{max_tilt:.1f}",
                     "mean_vx_mps": f"{mean_vx:+.3f}",
@@ -901,7 +970,8 @@ def main() -> int:
             )
         print(
             f"[local-replay] {seg_name} [{video_source:5s}] ({dt_seg:4.1f}s): "
-            f"resets={stats['resets']} min_z={stats['min_z_m']:.3f}m tilt={stats['max_tilt_deg']:4.1f}deg "
+            f"resets={stats['resets']} zero_effort={stats['zero_effort_latched']} "
+            f"min_z={stats['min_z_m']:.3f}m tilt={stats['max_tilt_deg']:4.1f}deg "
             f"local=({stats['mean_vx_mps']:+.3f},{stats['mean_vy_mps']:+.3f},{stats['mean_wz_rads']:+.3f})"
             f"{cmp_txt}",
             flush=True,
@@ -913,6 +983,8 @@ def main() -> int:
                 "cmd": f"{cmd[0]:+.2f},{cmd[1]:+.2f},{cmd[2]:+.2f}",
                 "video_source": video_source,
                 "resets": stats["resets"],
+                "zero_effort_latched": stats["zero_effort_latched"],
+                "zero_effort_time_s": stats["zero_effort_time_s"],
                 "min_z_m": f"{stats['min_z_m']:.3f}",
                 "max_tilt_deg": f"{stats['max_tilt_deg']:.1f}",
                 "local_vx_mps": f"{stats['mean_vx_mps']:+.3f}",
