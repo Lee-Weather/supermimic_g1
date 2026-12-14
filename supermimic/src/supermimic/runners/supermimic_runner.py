@@ -58,6 +58,10 @@ class SuperMimicRunnerCfg:
   f46_group: str = ""
   f46_parent: str = ""
   f46_seed: int = 17
+  f50_group: str = ""
+  f50_parent: str = ""
+  f50_parent_step: int = 0
+  f50_seed: int = 17
   wandb_project: str = "supermimic"
   run_name: str | None = None
   wandb_run_path: str | None = None
@@ -293,6 +297,9 @@ class SuperMimicRunner:
     elif self.cfg.f46_group:
       from supermimic.f46 import load_world
       load_world(wm, self.cfg.f46_parent)
+    elif self.cfg.f50_group:
+      from supermimic.f50 import load_world
+      load_world(wm, self.cfg.f50_parent, self.cfg.f50_parent_step or None)
     self._representation = wm.representation
     self._dynamics = wm.dynamics
     self._sim_context = wm.sim_context
@@ -543,6 +550,10 @@ class SuperMimicRunner:
       from supermimic.f46 import Walk46, load_actor
       load_actor(actor, self.cfg.f46_parent)
       self.f45 = Walk46(self, actor)
+    elif self.cfg.f50_group:
+      from supermimic.f50 import Run50, load_actor
+      load_actor(actor, self.cfg.f50_parent, self.cfg.f50_parent_step or None)
+      self.f45 = Run50(self, actor)
     self._active_task_specs = [
       ts for ts in actor.task_specs if self.cfg.slot_mix.get(ts.name, 0.0) > 0.0
     ]
@@ -757,7 +768,8 @@ class SuperMimicRunner:
     for step in range(self.cfg.max_iterations):
       if self.f45 is not None:
         self.f45.curriculum(step)
-        if step == (40 if self.f45.smoke else 1000):
+        warmup_steps = getattr(self.f45, "warmup_steps", 40 if self.f45.smoke else 1000)
+        if step == warmup_steps:
           from supermimic.f45 import check_frozen
           check_frozen(self.policy_learner.actor, log_dir)
           self.policy_learner.set_warming(False)

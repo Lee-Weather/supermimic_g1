@@ -215,6 +215,12 @@ elif _VEL_PROFILE == "f1_walk":
   _VEL_WZ_RANGE = (-2.0, 2.0)
   # 回调 vx/wz 噪声至 (0.08, 0.03, 0.20)（4.3 已验证可兼顾低速跟速邻域平滑与慢侧移双破冰）
   _VEL_NOISE = (0.08, 0.03, 0.20)
+elif _VEL_PROFILE == "f1_run":
+  # 适配实验五 walk_run_v0.1（0 -> 2.3 m/s 走跑一体，上限 2.35 留 0.05 余量防边界 clamp）
+  _VEL_X_RANGE = (-0.6, 2.35)
+  _VEL_Y_RANGE = (-0.5, 0.5)
+  _VEL_WZ_RANGE = (-2.0, 2.0)
+  _VEL_NOISE = (0.08, 0.03, 0.18)
 else:
   _VEL_X_RANGE = (-1.5, 1.5)
   _VEL_Y_RANGE = (-0.5, 0.5)
