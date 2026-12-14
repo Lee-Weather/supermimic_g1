@@ -317,6 +317,9 @@ class SimContext(nn.Module):
     if "f45" in env.cfg.events:
       from supermimic.f45 import OutputSpec
       specs.append(OutputSpec())
+    elif "f46" in env.cfg.events:
+      from supermimic.f46 import OutputSpec46
+      specs.append(OutputSpec46())
     if not specs:
       raise RuntimeError(
         "No sim_ctx specs derived from env.cfg.events. "

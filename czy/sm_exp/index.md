@@ -23,7 +23,7 @@ G1 时代的历史见 `../../archive/g1_supermimic_archive.md`，不在此重写
 
 ### 第二卷 · 4.5 起
 
-- [4.5 实验记录](exp_sm_f1_v2.md#exp_sm_f1_4_5)　2026-12-12 启动。W0 → WS → WL → WSL，统一 seed 17，每组 80k 轮。比较零速稳定、步态与负载，选取跑步训练的初始模型。[详细方案](exp_sm_f1_4.5_plan.md) · [48 场基准](artifacts/rt_45_reference_20261212/summary.csv)
+- [4.5 实验记录](exp_sm_f1_v2.md#exp_sm_f1_4_5)　2026-12-12 完赛，12-14 完成四组（`W0 / WS / WL / WSL` × `40k / 80k`）全套 18 项离线标准验收。**`WS-40k` 综合最佳**（18/18 零保护且唯一全项 `0 ms` 超 100 N·m，首步 `+0.09 mm` 零拖尖，60 s `0.519 m/s` 无停顿，压力 3/5 PASS），`40k` 全线优于 `80k`。[详细方案](exp_sm_f1_4.5_plan.md) · [48 场基准](artifacts/rt_45_reference_20261212/summary.csv)
 
 ### 训练前压力测试
 

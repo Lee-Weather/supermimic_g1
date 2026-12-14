@@ -55,6 +55,9 @@ class SuperMimicRunnerCfg:
   f45_group: str = ""
   f45_parent: str = ""
   f45_seed: int = 17
+  f46_group: str = ""
+  f46_parent: str = ""
+  f46_seed: int = 17
   wandb_project: str = "supermimic"
   run_name: str | None = None
   wandb_run_path: str | None = None
@@ -287,6 +290,9 @@ class SuperMimicRunner:
     if self.cfg.f45_group:
       from supermimic.f45 import load_world
       load_world(wm, self.cfg.f45_parent)
+    elif self.cfg.f46_group:
+      from supermimic.f46 import load_world
+      load_world(wm, self.cfg.f46_parent)
     self._representation = wm.representation
     self._dynamics = wm.dynamics
     self._sim_context = wm.sim_context
@@ -533,6 +539,10 @@ class SuperMimicRunner:
       from supermimic.f45 import Walk45, load_actor
       load_actor(actor, self.cfg.f45_parent)
       self.f45 = Walk45(self, actor)
+    elif self.cfg.f46_group:
+      from supermimic.f46 import Walk46, load_actor
+      load_actor(actor, self.cfg.f46_parent)
+      self.f45 = Walk46(self, actor)
     self._active_task_specs = [
       ts for ts in actor.task_specs if self.cfg.slot_mix.get(ts.name, 0.0) > 0.0
     ]
@@ -751,6 +761,8 @@ class SuperMimicRunner:
           from supermimic.f45 import check_frozen
           check_frozen(self.policy_learner.actor, log_dir)
           self.policy_learner.set_warming(False)
+        if hasattr(self.f45, "maybe_update_lr") and not self.policy_learner.warming:
+          self.f45.maybe_update_lr(step, self.policy_learner)
       num_collected_steps += self.step()
 
       for _ in range(should_train(step)):

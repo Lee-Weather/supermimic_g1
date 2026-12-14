@@ -74,7 +74,8 @@ class BpttPolicyLearner:
     self.actor_params = list(self.actor.parameters())
     self.warming = False
     self.f45_enabled = getattr(wm_env, "f45", None) is not None
-    actor_lr = 5e-5 if self.f45_enabled else self.cfg.lr
+    # 兼容 f45（固定 5e-5）与 f46（从 Walk46.current_lr 起步并分阶段余弦衰减）
+    actor_lr = float(getattr(wm_env.f45, "current_lr", 5e-5)) if self.f45_enabled else self.cfg.lr
     self.actor_optimizers = build_optimizers(
       [self.actor], actor_lr, betas=(0.9, self.cfg.beta2), device=device
     )
@@ -87,6 +88,16 @@ class BpttPolicyLearner:
     # The optimizer branch is fixed when the CUDA graph is recorded.
     self.warming = warming
     self.actor.requires_grad_(not warming)
+    self._captured_update = CapturedUpdate(self._update_from, self._graph_state)
+
+  def set_actor_lr(self, lr: float) -> None:
+    """同步更新 Adam（张量原地写入）与 Muon（浮点参数）学习率并重建 CUDA Graph。"""
+    for opt in self.actor_optimizers:
+      for group in opt.param_groups:
+        if torch.is_tensor(group["lr"]):
+          group["lr"].fill_(float(lr))
+        else:
+          group["lr"] = float(lr)
     self._captured_update = CapturedUpdate(self._update_from, self._graph_state)
 
   def update(self, starts: Iterable[TensorDict]) -> dict[str, torch.Tensor]:
