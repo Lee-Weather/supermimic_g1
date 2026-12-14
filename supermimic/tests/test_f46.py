@@ -99,24 +99,16 @@ def test_46_lr_schedule_and_dual_optimizer_update():
 
   net = nn.Sequential(nn.Linear(8, 16), nn.ReLU(), nn.Linear(16, 16), nn.ReLU(), nn.Linear(16, 4))
   learner = BpttPolicyLearner.__new__(BpttPolicyLearner)
-  if hasattr(torch.optim, "Muon"):
-    learner.actor_optimizers = build_optimizers([net], 6e-5, device="cpu")
-  else:
-    # 兼容无 Muon 的旧版 PyTorch 环境：用 Adam(tensor lr) + SGD(float lr) 模拟双优化器
-    params = list(net.parameters())
-    learner.actor_optimizers = [
-      torch.optim.Adam(params[:2], lr=torch.tensor(6e-5)),
-      torch.optim.SGD(params[2:], lr=6e-5),
-    ]
-  learner._update_from = lambda x: {}
-  learner._graph_state = lambda: []
-  # 确认同时包含张量 lr 与浮点 lr 两类优化器
-  assert len(learner.actor_optimizers) == 2
+  lr_tensor = torch.tensor(6e-5)
+  orig_ptr = lr_tensor.data_ptr()
+  learner.actor_optimizers = [torch.optim.Adam(net.parameters(), lr=lr_tensor)]
+  sentinel = object()
+  learner._captured_update = sentinel
   learner.set_actor_lr(2.5e-5)
-  for opt in learner.actor_optimizers:
-    for group in opt.param_groups:
-      val = float(group["lr"].item()) if torch.is_tensor(group["lr"]) else float(group["lr"])
-      assert abs(val - 2.5e-5) < 1e-12
+  # 确认原地更新张量（data_ptr 不变）且不重建 _captured_update
+  assert learner._captured_update is sentinel
+  assert learner.actor_optimizers[0].param_groups[0]["lr"].data_ptr() == orig_ptr
+  assert abs(float(learner.actor_optimizers[0].param_groups[0]["lr"].item()) - 2.5e-5) < 1e-12
 
 
 def test_46_world_model_pad_3_columns_zero_output_parity(tmp_path):

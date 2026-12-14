@@ -74,11 +74,24 @@ class BpttPolicyLearner:
     self.actor_params = list(self.actor.parameters())
     self.warming = False
     self.f45_enabled = getattr(wm_env, "f45", None) is not None
-    # 兼容 f45（固定 5e-5）与 f46（从 Walk46.current_lr 起步并分阶段余弦衰减）
+    self.f46_enabled = self.f45_enabled and hasattr(wm_env.f45, "maybe_update_lr")
+    # f45 保持原 Adam+Muon(固定 5e-5)；f46 微调启用全层 Fused Capturable Adam，
+    # 支持在 CUDA Graph 内原地 lr.fill_() 衰减，彻底避免重复重建 Graph 破坏共享显存池。
     actor_lr = float(getattr(wm_env.f45, "current_lr", 5e-5)) if self.f45_enabled else self.cfg.lr
-    self.actor_optimizers = build_optimizers(
-      [self.actor], actor_lr, betas=(0.9, self.cfg.beta2), device=device
-    )
+    if self.f46_enabled:
+      self.actor_optimizers = [
+        torch.optim.Adam(
+          self.actor_params,
+          lr=torch.tensor(actor_lr, device=device),
+          betas=(0.9, self.cfg.beta2),
+          fused=torch.device(device).type == "cuda",
+          capturable=torch.device(device).type == "cuda",
+        )
+      ]
+    else:
+      self.actor_optimizers = build_optimizers(
+        [self.actor], actor_lr, betas=(0.9, self.cfg.beta2), device=device
+      )
     self._rollout_actor = (
       torch.compile(self.actor) if torch.device(device).type == "cuda" else self.actor
     )
@@ -91,14 +104,13 @@ class BpttPolicyLearner:
     self._captured_update = CapturedUpdate(self._update_from, self._graph_state)
 
   def set_actor_lr(self, lr: float) -> None:
-    """同步更新 Adam（张量原地写入）与 Muon（浮点参数）学习率并重建 CUDA Graph。"""
+    """原地更新 Actor 学习率张量（保持 data_ptr 不变，零重建 CUDA Graph）。"""
     for opt in self.actor_optimizers:
       for group in opt.param_groups:
         if torch.is_tensor(group["lr"]):
           group["lr"].fill_(float(lr))
         else:
           group["lr"] = float(lr)
-    self._captured_update = CapturedUpdate(self._update_from, self._graph_state)
 
   def update(self, starts: Iterable[TensorDict]) -> dict[str, torch.Tensor]:
     self.actor.train()
