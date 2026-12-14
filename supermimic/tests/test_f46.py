@@ -42,9 +42,12 @@ def test_46_stand_and_hybrid_load_penalty_and_gradients():
   pos.requires_grad_()
   vel = torch.zeros_like(pos)
   vel[1, 1, 0] = 0.8
-  # 帧 0 给躯干施加微小侧倾与腰横滚，检验强化 S 的新项确实生效
+  # 按真实 f1_29.xml lumbar_pitch_link 零位坐标系 (X=前, Y=上, Z=右) 构造躯干矩阵，
+  # 验证直立时 pitch_lean==0、roll_lean==0，并施加 0.10 侧倾检验新项生效
   rot = torch.eye(3).expand(2, 4, 3, 3).clone()
-  rot[0, 3, 2, 1] = 0.10
+  upright_torso = torch.tensor([[1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]])
+  rot[:, 3] = upright_torso
+  rot[0, 3, 2, 2] = 0.10
   state = torch.zeros(2, 58)
   state[0, 9] = 0.12  # lumbar_roll_joint
   action = torch.zeros(2, 29)
@@ -67,7 +70,7 @@ def test_46_stand_and_hybrid_load_penalty_and_gradients():
   obj.stand, obj.load = 1.0, 1.0
   p_sl, st_sl = obj.penalty(*args)
 
-  # 校验 S 捕获侧倾与腰滚（0.8*0.1^2 + 0.8*0.12^2 = 0.01952）
+  # 校验 S 捕获侧倾与腰滚（0.8*0.1^2 + 0.8*0.12^2 = 0.01952），且直立帧不受局部 Y=1 误罚
   torch.testing.assert_close(p_s[0], torch.tensor(0.8 * 0.10**2 + 0.8 * 0.12**2), atol=1e-5, rtol=1e-5)
 
   # 校验新版混合 L 在 100 N·m 处的解析值：e = 100/130 - 0.68, mix = e + 4e^2, 8*mix + 4*(mix/8)
@@ -78,7 +81,7 @@ def test_46_stand_and_hybrid_load_penalty_and_gradients():
   torch.testing.assert_close(actual_overload, torch.tensor(expected_overload), atol=1e-5, rtol=1e-5)
   # 对比 4.5 在 100 N·m 处的旧值（2*(100/130-0.75)^2*(1+1/8) ≈ 0.00083），新量级提升 > 500x
   old_45_val = 2.0 * ((100.0 / 130.0 - 0.75) ** 2) * (1.0 + 1.0 / 8.0)
-  assert float(actual_overload) > 500.0 * old_45_val
+  assert float(actual_overload.detach()) > 500.0 * old_45_val
 
   p_sl.sum().backward()
   assert action.grad[0, 7] > 0 and action.grad[1].abs().sum() == 0

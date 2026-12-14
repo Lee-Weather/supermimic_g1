@@ -294,9 +294,11 @@ class Walk46:
     q, dq = before.chunk(2, -1)
 
     # 1. 强化版站稳惩罚 S（由门控 gate 控制，起步立即解除，停步留 0.5 s 补步缓冲）
+    # 注意：lumbar_pitch_link 零位局部坐标系为 X=前、Y=上、Z=右，
+    # 因此世界 Z 轴投影到局部 X/Z 分量（rot[..., 2, 0] / rot[..., 2, 2]）分别对应前倾与侧倾（直立时均为 0）。
     xy = vel[:, 0, :2].square().sum(-1)
     pitch_lean = rot[:, self.torso, 2, 0].square()
-    roll_lean = rot[:, self.torso, 2, 1].square()
+    roll_lean = rot[:, self.torso, 2, 2].square()
     waist_p = after[:, self.waist].square()
     waist_r = after[:, self.waist_roll].square()
 
