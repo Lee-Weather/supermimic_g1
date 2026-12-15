@@ -81,6 +81,7 @@ class ScenarioSpec:
     profile: str
     segments: tuple[Segment, ...]
     forward_limit: float = 1.10
+    cmd_slew_x: float = 0.50
     description: str = ""
 
 
@@ -624,7 +625,7 @@ def run_single_evaluation(task: tuple[str, str, str, str, int, int, str, bool]) 
     target_s29 = q0.copy()
     pending_target: np.ndarray | None = None
     cmd_slewed = np.zeros(3, dtype=np.float64)
-    cmd_slew_rate = np.array([0.50, 0.30, 0.50], dtype=np.float64)
+    cmd_slew_rate = np.array([float(sc.cmd_slew_x), 0.30, 0.50], dtype=np.float64)
 
     mode = "pd_stand"
     handover_steps = 200
@@ -1011,6 +1012,29 @@ def run_single_evaluation(task: tuple[str, str, str, str, int, int, str, bool]) 
         row["support_slip_p90_mps"] = (
             round(float(np.quantile(np.concatenate(sup_speeds), 0.90)), 3) if sup_speeds else 0.0
         )
+        # 1 kHz 双脚腾空相统计（无接触且左右脚底碰撞网格同时 > 10 mm）
+        run_mask = cmd_vx_arr[vslice] >= 0.80
+        if run_mask.any():
+            both_z = np.minimum(l_sole_min_mm_arr[vslice][run_mask], r_sole_min_mm_arr[vslice][run_mask])
+            no_cnt = (~l_contact_arr[vslice][run_mask]) & (~r_contact_arr[vslice][run_mask])
+            row["flight_pct"] = round(float((no_cnt & (both_z > 10.0)).mean()) * 100.0, 1)
+            row["max_both_sole_mm"] = round(float(both_z.max()), 1)
+        else:
+            row["flight_pct"] = 0.0
+            row["max_both_sole_mm"] = 0.0
+        # 达速后稳态跑步窗口统计（剔除加速斜坡：仅取达到目标前向速度 >= 90% 的区段）
+        max_cmd_vx = float(cmd_vx_arr[vslice].max()) if valid_ms else 0.0
+        steady_mask = cmd_vx_arr[vslice] >= max(1.05, 0.90 * max_cmd_vx)
+        if max_cmd_vx >= 1.10 and steady_mask.any():
+            sb_z = np.minimum(l_sole_min_mm_arr[vslice][steady_mask], r_sole_min_mm_arr[vslice][steady_mask])
+            s_nocnt = (~l_contact_arr[vslice][steady_mask]) & (~r_contact_arr[vslice][steady_mask])
+            row["steady_mean_vx_mps"] = round(float(act_vx_arr[vslice][steady_mask].mean()), 3)
+            row["steady_flight_pct"] = round(float((s_nocnt & (sb_z > 10.0)).mean()) * 100.0, 1)
+            row["steady_max_both_sole_mm"] = round(float(sb_z.max()), 1)
+        else:
+            row["steady_mean_vx_mps"] = None
+            row["steady_flight_pct"] = 0.0
+            row["steady_max_both_sole_mm"] = 0.0
 
     # === 2. 各工况专属第 5 节验收指标与门禁 ===
     gates: dict[str, bool] = {"completed": completed}

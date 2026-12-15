@@ -62,6 +62,10 @@ class SuperMimicRunnerCfg:
   f50_parent: str = ""
   f50_parent_step: int = 0
   f50_seed: int = 17
+  f51_group: str = ""
+  f51_parent: str = ""
+  f51_parent_step: int = 0
+  f51_seed: int = 17
   wandb_project: str = "supermimic"
   run_name: str | None = None
   wandb_run_path: str | None = None
@@ -300,6 +304,9 @@ class SuperMimicRunner:
     elif self.cfg.f50_group:
       from supermimic.f50 import load_world
       load_world(wm, self.cfg.f50_parent, self.cfg.f50_parent_step or None)
+    elif self.cfg.f51_group:
+      from supermimic.f51 import load_world
+      load_world(wm, self.cfg.f51_parent, self.cfg.f51_parent_step or None)
     self._representation = wm.representation
     self._dynamics = wm.dynamics
     self._sim_context = wm.sim_context
@@ -554,6 +561,10 @@ class SuperMimicRunner:
       from supermimic.f50 import Run50, load_actor
       load_actor(actor, self.cfg.f50_parent, self.cfg.f50_parent_step or None)
       self.f45 = Run50(self, actor)
+    elif self.cfg.f51_group:
+      from supermimic.f51 import Run51, load_actor
+      load_actor(actor, self.cfg.f51_parent, self.cfg.f51_parent_step or None)
+      self.f45 = Run51(self, actor)
     self._active_task_specs = [
       ts for ts in actor.task_specs if self.cfg.slot_mix.get(ts.name, 0.0) > 0.0
     ]
