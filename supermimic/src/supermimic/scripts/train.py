@@ -94,6 +94,9 @@ def main() -> None:
   elif args.runner.f51_group:
     from supermimic.f51 import configure
     configure(args)
+  elif args.runner.f52_group:
+    from supermimic.f52 import configure
+    configure(args)
   env = create_env(args.env, args.num_envs, device)
 
   # Init Runner
