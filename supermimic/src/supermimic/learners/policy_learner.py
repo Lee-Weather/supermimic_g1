@@ -156,8 +156,9 @@ class BpttPolicyLearner:
     stats = {}
     if metrics:
       stacked = torch.stack(metrics)
-      stats = dict(zip(("gait", "stand_raw", "load_raw", "tau", "stand_gate"),
-                       stacked.mean(0).unbind(), strict=True))
+      keys = ("gait", "stand_raw", "load_raw", "tau", "stand_gate")
+      keys += getattr(self.wm_env.f45, "gait_metric_names", ())
+      stats = dict(zip(keys, stacked.mean(0).unbind(), strict=True))
       stats["tau"] = stacked[:, 3].amax()
     return {
       **stats,

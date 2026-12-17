@@ -247,4 +247,10 @@ class MultiEncoderAE(nn.Module):
     ):
       if lo == hi:
         continue
+      if name == "velocity" and (
+        self.goal_normalizers[name]._mean.shape[-1] == 4
+        or getattr(self, "_freeze_velocity_norm", False)
+      ):
+        # 6.x: 固定速度归一化器为 mean=0/std=1，防止恒零轴导致零方差坍缩。
+        continue
       self.goal_normalizers[name].update(obs_td[f"goal_{name}"][lo:hi])

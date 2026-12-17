@@ -126,11 +126,28 @@ class Walk46:
     wm = runner._wm
     self.ctx = wm.sim_context
     self.spec = self.ctx.specs[-1]
-    assert self.spec.name == "f46"
-    self.group = cfg.f46_group
-    # 4.6 两组均开启强化版站稳项 S；SL46 额外开启修正量级的新版混合负载项 L
+    assert self.spec.name in ("f46", "f61", "f62")
+    if getattr(cfg, "f64_group", ""):
+      self.group = "I64"
+    elif getattr(cfg, "f63b_group", ""):
+      self.group = "I63B"
+    elif getattr(cfg, "f63_group", ""):
+      self.group = "I63"
+    elif getattr(cfg, "f62b_group", ""):
+      self.group = "I62B"
+    elif getattr(cfg, "f62_group", ""):
+      self.group = "I62"
+    elif getattr(cfg, "f61b_group", ""):
+      self.group = "I61B"
+    elif getattr(cfg, "f61_group", ""):
+      self.group = "I61"
+    elif getattr(cfg, "f60_parent", ""):
+      self.group = "I60"
+    else:
+      self.group = cfg.f46_group
+    # 4.6 两组均开启强化版站稳项 S；SL46 及 6.x 系列开启修正量级的新版混合负载项 L
     self.stand = 1.0
-    self.load = float(self.group == "SL46")
+    self.load = float(self.group in ("SL46", "I60", "I61", "I61B", "I62", "I62B", "I63", "I63B", "I64"))
     self.smoke = cfg.max_iterations == 200
 
     names = list(robot.joint_names)
@@ -187,6 +204,9 @@ class Walk46:
     # 逐片段滑窗计算速度标签并生成 4 类语义分层掩码
     motion = runner.motion
     self.motion_cmd = runner.motion_cmd
+    if self.group in ("I60", "I61", "I61B", "I62", "I62B", "I63", "I63B", "I64"):
+      self.init_jog(runner)
+      return
     vel = next(t for t in actor.task_specs if t.name == "velocity")
     cmd = vel.precompute_replay_goal(motion)
     motion.f45_still, self.gate, labels, self.forward = phase_labels(cmd, motion.motion_ends)
@@ -288,6 +308,21 @@ class Walk46:
     sampled = self.labels[self.motion_cmd.time_steps]
     self.samples.scatter_add_(0, sampled, done.float().reshape(-1))
 
+  def gait_penalty(self, frames, body, reference, after, toe, heel):
+    feet, vel = self.feet, body[2]
+    ref_v = reference[2][:, feet, :2].square().sum(-1)
+    ref_z = reference[0][:, feet, 2]
+    swing = (ref_v > 0.25) & ((ref_z - ref_z.amin(-1, keepdim=True)) > 0.015)
+    support = (ref_v < 0.01) & (ref_z < 0.055)
+    speed = vel[:, feet, :2].square().sum(-1)
+    clearance = toe.minimum(heel)
+    drag = (0.01 - toe).relu() * speed
+    gait = self.forward[frames] * (
+      swing * (80.0 * (0.022 - clearance).relu().square() + 1.5 * drag)
+      + support * 0.06 * speed
+    ).sum(-1)
+    return gait, ()
+
   def penalty(self, frames, body, reference, before, after, executed, ctx):
     """计算 4.6 可微奖励惩罚（G 防拖地 + 强化 S 站稳 + 混合一二阶 L 负载）。"""
     pos, rot, vel, _ = body
@@ -318,17 +353,7 @@ class Walk46:
     )
 
     # 2. 防拖地与支撑滑移惩罚 G（沿用 4.5 已验证公式）
-    ref_v = reference[2][:, feet, :2].square().sum(-1)
-    ref_z = reference[0][:, feet, 2]
-    swing = (ref_v > 0.25) & ((ref_z - ref_z.amin(-1, keepdim=True)) > 0.015)
-    support = (ref_v < 0.01) & (ref_z < 0.055)
-    speed = vel[:, feet, :2].square().sum(-1)
-    clearance = toe.minimum(heel)
-    drag = (0.01 - toe).relu() * speed
-    gait = self.forward[frames] * (
-      swing * (80.0 * (0.022 - clearance).relu().square() + 1.5 * drag)
-      + support * 0.06 * speed
-    ).sum(-1)
+    gait, details = self.gait_penalty(frames, body, reference, after, toe, heel)
 
     # 3. 修正量级的八髋膝负载惩罚 L：0.68x (88.4 N·m) 起罚 + 一阶/二阶混合
     gains = self.ctx.mean + ctx * self.ctx.scale
@@ -342,7 +367,7 @@ class Walk46:
     overload = 8.0 * mix.amax(-1) + 4.0 * mix.mean(-1)
 
     stats = torch.stack(
-      [gait.mean(), stable.mean(), overload.mean(), tau.abs().amax(), self.gate[frames].mean()]
+      [gait.mean(), stable.mean(), overload.mean(), tau.abs().amax(), self.gate[frames].mean(), *details]
     ).detach()
     return gait + self.stand * stable + self.load * overload, stats
 

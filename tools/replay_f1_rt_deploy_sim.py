@@ -412,6 +412,7 @@ class ScenarioConfig:
     post_hold_s: float = 2.5
     seed: int = 42
     policy_delay_ms: int = 0  # 仅用于仿真敏感性测试，推理完成前保持上一次目标
+    accel_seconds: float | None = None  # RT 起步加速时长 [s]；None 时自动读取 rl_x1.yaml 的 rt_walk_conf.accel_seconds
 
 
 def load_pd_stand_profile(rl_cfg: dict, joint_names: list[str]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -430,8 +431,68 @@ def load_pd_stand_profile(rl_cfg: dict, joint_names: list[str]) -> tuple[np.ndar
     return q_des, kp, kd
 
 
-def draw_hud(frame: np.ndarray, lines: list[str], accent_rgb: tuple[int, int, int]) -> np.ndarray:
-    """在视频左上角绘制清晰半透明 HUD 面板。"""
+_BANNER_FONT_CACHE = None
+
+
+def _get_banner_font(size: int = 17):
+    """加载清晰粗体中文字体用于视频顶部腾空提示横幅（Windows 优先微软雅黑粗体）。"""
+    global _BANNER_FONT_CACHE
+    if _BANNER_FONT_CACHE is not None:
+        return _BANNER_FONT_CACHE
+    for cand in (
+        "C:/Windows/Fonts/msyhbd.ttc",
+        "C:/Windows/Fonts/simhei.ttf",
+        "C:/Windows/Fonts/arialbd.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    ):
+        if Path(cand).is_file():
+            try:
+                _BANNER_FONT_CACHE = ImageFont.truetype(cand, size=size)
+                return _BANNER_FONT_CACHE
+            except Exception:
+                pass
+    _BANNER_FONT_CACHE = ImageFont.load_default()
+    return _BANNER_FONT_CACHE
+
+
+def draw_flight_banner(
+    frame: np.ndarray,
+    contact_mask: int,
+    left_z_mm: float,
+    right_z_mm: float,
+    air_run_ms: int = 0,
+) -> np.ndarray:
+    """在视频正上方绘制醒目的实时双脚腾空提示横幅（y=0..32px）。"""
+    font = _get_banner_font(17)
+    h, w = frame.shape[:2]
+    bar_h = 32
+    img = Image.fromarray(frame)
+    overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(overlay)
+    min_z = min(left_z_mm, right_z_mm)
+    if contact_mask == 0:
+        bg = (16, 175, 85, 235)
+        border = (140, 255, 180, 255)
+        fg = (255, 255, 255, 255)
+        text = f"★ 双脚腾空 AIRBORNE ★  离地 {min_z:4.1f}mm  (L:{left_z_mm:4.1f}  R:{right_z_mm:4.1f}mm)  {air_run_ms:3d}ms"
+    else:
+        bg = (16, 20, 28, 175)
+        border = (70, 90, 115, 210)
+        fg = (210, 220, 232, 240)
+        tag = {1: "左脚支撑 LEFT", 2: "右脚支撑 RIGHT", 3: "双脚着地 DOUBLE"}.get(contact_mask, "STANCE")
+        text = f"{tag}   L:{left_z_mm:4.1f}mm   R:{right_z_mm:4.1f}mm"
+    draw.rectangle([0, 0, w, bar_h], fill=bg)
+    draw.rectangle([0, bar_h - 2, w, bar_h], fill=border)
+    box = draw.textbbox((0, 0), text, font=font)
+    tw, th = box[2] - box[0], box[3] - box[1]
+    tx = max(8, (w - tw) // 2)
+    ty = max(2, (bar_h - 2 - th) // 2 - 1)
+    draw.text((tx, ty), text, fill=fg, font=font)
+    return np.asarray(Image.alpha_composite(img.convert("RGBA"), overlay).convert("RGB"), dtype=np.uint8)
+
+
+def draw_hud(frame: np.ndarray, lines: list[str], accent_rgb: tuple[int, int, int], top_y: int = 38) -> np.ndarray:
+    """在视频左上角绘制清晰半透明 HUD 面板（默认位于顶部腾空横幅下方）。"""
     font = ImageFont.load_default()
     probe = ImageDraw.Draw(Image.new("L", (1, 1)))
     metas = []
@@ -444,9 +505,9 @@ def draw_hud(frame: np.ndarray, lines: list[str], accent_rgb: tuple[int, int, in
     img = Image.fromarray(frame)
     overlay = Image.new("RGBA", img.size, (0, 0, 0, 0))
     draw = ImageDraw.Draw(overlay)
-    draw.rectangle([8, 8, 8 + width, 8 + height], fill=(12, 16, 24, 195))
-    draw.rectangle([8, 8, 13, 8 + height], fill=(*accent_rgb, 255))
-    y = 8 + pad_y
+    draw.rectangle([8, top_y, 8 + width, top_y + height], fill=(12, 16, 24, 195))
+    draw.rectangle([8, top_y, 13, top_y + height], fill=(*accent_rgb, 255))
+    y = top_y + pad_y
     for idx, (line, _, hh) in enumerate(metas):
         color = (*accent_rgb, 255) if idx == 0 else (240, 245, 250, 255)
         draw.text((18, y), line, fill=color, font=font)
@@ -464,6 +525,10 @@ def run_rt_scenario(
     fps: int = 50,
     csv_path: Path | None = None,
     torque_trace: list | None = None,
+    jog_bundle: Path | None = None,
+    jog_trace: list | None = None,
+    jog_motion: list | None = None,
+    jog_cycles: int = 1,
     configure_model: Callable[[mujoco.MjModel, list[str]], None] | None = None,
 ) -> tuple[dict, list[np.ndarray]]:
     """执行单次按下 RT 键全流程 1 kHz 闭环仿真。"""
@@ -474,7 +539,8 @@ def run_rt_scenario(
     foot_parts = collect_foot_meshes(model)
 
     rl_cfg = yaml.safe_load(RL_X1_YAML.read_text(encoding="utf-8"))
-    params = yaml.safe_load(PARAMS_YAML.read_text(encoding="utf-8"))
+    param_path = PARAMS_YAML if jog_bundle is None else jog_bundle / "params.yaml"
+    params = yaml.safe_load(param_path.read_text(encoding="utf-8"))
     assert [j["name"] for j in params["joints"]] == joint_names, "关节顺序与 params.yaml 不一致"
 
     q0 = np.array([j["q0"] for j in params["joints"]], dtype=np.float64)
@@ -492,12 +558,17 @@ def run_rt_scenario(
         for idx in (la_p, la_r, ra_p, ra_r):
             lower[idx], upper[idx] = -0.523599, 0.523599
 
-    # 读取 rl_x1.yaml 中腰部解耦保护参数，与 C++ 逐位一致
+    # 读取 rl_x1.yaml 中腰部解耦保护参数与 RT 起步加速时长，与 C++ 逐位一致
     lguard_cfg = rl_cfg["controllers"]["super_29"].get("lumbar_guard_conf", {})
     l_roll_lim = lguard_cfg.get("roll_limit", [-0.31, 0.295])
     l_pitch_lim = lguard_cfg.get("pitch_limit", [-0.22, 0.75])
     l_debounce_ticks = max(1, int(round(float(lguard_cfg.get("debounce_ms", 50.0)))))
     l_return_vel = float(lguard_cfg.get("return_vel_rad_s", 0.10))
+    rt_accel_s = (
+        float(cfg.accel_seconds)
+        if cfg.accel_seconds is not None
+        else float(rl_cfg.get("rt_walk_conf", {}).get("accel_seconds", 0.0))
+    )
 
     lumbar_idx = [
         joint_names.index("lumbar_yaw_joint"),
@@ -510,7 +581,29 @@ def run_rt_scenario(
     ort_opts = ort.SessionOptions()
     ort_opts.intra_op_num_threads = 1
     ort_opts.inter_op_num_threads = 1
-    session = ort.InferenceSession(str(POLICY_ONNX), ort_opts, providers=["CPUExecutionProvider"])
+    if jog_bundle is None:
+        policy_path = POLICY_ONNX
+    else:
+        name = params.get("policy_file")
+        if name and (jog_bundle / name).is_file():
+            policy_path = jog_bundle / name
+        elif (jog_bundle / "jog_61.onnx").is_file():
+            policy_path = jog_bundle / "jog_61.onnx"
+        elif (jog_bundle / "jog_60.onnx").is_file():
+            policy_path = jog_bundle / "jog_60.onnx"
+        else:
+            candidates = sorted(jog_bundle.glob("jog_*.onnx"))
+            if not candidates:
+                raise FileNotFoundError(f"No jog ONNX policy under {jog_bundle}")
+            policy_path = candidates[0]
+    session = ort.InferenceSession(str(policy_path), ort_opts, providers=["CPUExecutionProvider"])
+    if jog_bundle is not None:
+        if session.get_inputs()[0].shape[-1] != 469 or cfg.forward_speed != 0:
+            raise ValueError("6.x in-place jog requires 469 inputs and zero forward speed")
+    if jog_trace is not None or render:
+        floor_id = model.geom("floor").id
+        foot_bits = {model.geom(f"{side}_ankle_{joint}_link_collision_0").id: bit
+                     for side,bit in (("left",1),("right",2)) for joint in ("roll","pitch")}
 
     # 校验零位时胸部 IMU 与 base_link 严格对齐
     place_on_floor(model, data, foot_parts, stand_q, z_guess=0.60)
@@ -575,7 +668,10 @@ def run_rt_scenario(
     cmd_slew_rate = np.array([0.50, 0.30, 0.50], dtype=np.float64)
 
     # 模式状态机：pd_stand -> (RT) -> super_29(Waiting -> Forward -> Settling -> Hold/StandReturn)
-    total_s = cfg.pre_stand_s + cfg.wait_s + cfg.forward_s + cfg.settle_s + cfg.post_hold_s
+    if jog_cycles < 1 or (jog_cycles > 1 and jog_bundle is None):
+        raise ValueError("Repeated commands require a jogging policy")
+    total_s = cfg.pre_stand_s + cfg.wait_s + jog_cycles * (cfg.forward_s + cfg.settle_s) + cfg.post_hold_s
+    cycles_left = jog_cycles
     total_ticks = int(round(total_s * 1000))
     rt_press_tick = int(round(cfg.pre_stand_s * 1000))
     handover_steps = 200  # 0.2 s @ 1 kHz
@@ -642,6 +738,8 @@ def run_rt_scenario(
     entry_logged = False
     fell = False
     fall_time_s: float | None = None
+    cur_contact_mask = 3
+    cur_air_run_ms = 0
 
     def pack_obs(ring: np.ndarray, cmd: np.ndarray) -> np.ndarray:
         """与 Super29Observation::Pack 一致：按观测项分组（oldest -> newest），末尾接 3 维速度指令。"""
@@ -721,7 +819,11 @@ def run_rt_scenario(
             elif rt_phase == "SETTLING":
                 rt_cmd_vx = 0.0
                 if policy_ready and phase_elapsed >= cfg.settle_s:
-                    if cfg.auto_return_stand:
+                    if cycles_left > 1:
+                        cycles_left -= 1
+                        rt_phase = "FORWARD"
+                        phase_start_tick = tick
+                    elif cfg.auto_return_stand:
                         mode = "stand_return"
                         rt_phase = "AUTO_STAND_RETURN"
                         stand_return_start_q = q.copy()
@@ -787,9 +889,22 @@ def run_rt_scenario(
                 req = np.zeros(3, dtype=np.float64)
                 if handover_tick >= handover_steps and rt_cmd_vx is not None:
                     req[0] = rt_cmd_vx
-                req = np.clip(req, [-0.40, -0.40, -1.00], [max(0.60, cfg.forward_speed), 0.40, 1.00])
+                req = np.clip(req, [-0.70, -0.40, -1.00], [max(1.10, cfg.forward_speed), 0.40, 1.00])
                 max_step = cmd_slew_rate / 50.0
-                cmd_slewed = cmd_slewed + np.clip(req - cmd_slewed, -max_step, max_step)
+                # RT 起步加速阶段按 accel_seconds [0.0, 2.0] s 从 0 线性加速（0 s 为瞬时阶跃），
+                # 减速回零阶段仍按 command_conf.slew_per_second 平滑刹车，与 C++ super29_controller.cc 严格一致
+                is_rt_accel = abs(req[0]) > abs(cmd_slewed[0]) and (
+                    cmd_slewed[0] == 0.0 or req[0] * cmd_slewed[0] >= 0.0
+                )
+                if is_rt_accel:
+                    if rt_accel_s <= 0.0:
+                        cmd_slewed[0] = req[0]
+                    else:
+                        accel_step = abs(req[0]) / (rt_accel_s * 50.0)
+                        cmd_slewed[0] += float(np.clip(req[0] - cmd_slewed[0], -accel_step, accel_step))
+                else:
+                    cmd_slewed[0] += float(np.clip(req[0] - cmd_slewed[0], -max_step[0], max_step[0]))
+                cmd_slewed[1:] += np.clip(req[1:] - cmd_slewed[1:], -max_step[1:], max_step[1:])
 
                 frame_obs = np.concatenate(
                     [g_pelvis, w_pelvis, q - q0, dq, last_action.astype(np.float64)]
@@ -799,7 +914,8 @@ def run_rt_scenario(
                 else:
                     hist_ring = np.concatenate([hist_ring[1:], frame_obs[None, :]], axis=0)
 
-                obs_in = pack_obs(hist_ring, cmd_slewed)
+                goal = cmd_slewed if jog_bundle is None else np.r_[cmd_slewed, float(rt_phase == "FORWARD")]
+                obs_in = pack_obs(hist_ring, goal)
                 action_out = session.run(["actions"], {"obs": obs_in})[0][0]
                 last_action = action_out.astype(np.float32, copy=True)
                 raw_tgt = q0 + action_scale * action_out.astype(np.float64)
@@ -883,7 +999,19 @@ def run_rt_scenario(
         gz_true = max(-1.0, min(1.0, float(R_pelvis[2, 2])))
         tilt_deg = math.degrees(math.acos(gz_true))
 
+        if jog_trace is not None or render:
+            cur_contact_mask = 0
+            for c in data.contact:
+                if c.dist <= 0 and floor_id in c.geom:
+                    cur_contact_mask |= foot_bits.get(int(c.geom[0]+c.geom[1]-floor_id), 0)
+            cur_air_run_ms = (cur_air_run_ms + 1) if cur_contact_mask == 0 else 0
+
         if tick >= rt_press_tick:
+            if jog_motion is not None and (tick-rt_press_tick) % 40 == 0:
+                jog_motion.append(data.qpos.copy())
+            if jog_trace is not None:
+                jog_trace.append((tick-rt_press_tick, rt_phase, cur_contact_mask, *data.qpos[:2],
+                                  tilt_deg, float(np.abs(data.qfrc_actuator[6:35]).max())))
             if torque_trace is not None:
                 # tau 为最终限幅前需求（脚踝已做局部限幅），qfrc_actuator 为实际关节广义力。
                 torque_trace.append((tick - rt_press_tick, rt_phase, float(cmd_slewed[0]),
@@ -980,6 +1108,9 @@ def run_rt_scenario(
                 f"z={rz:.2f}m  tilt={tilt_deg:4.1f}deg  roll(flt={fr_deg:+.1f} / quat={qr_deg:+.1f}deg)",
                 f"ankle |arg|={cur_arg:.3f}  FK_margin={cur_margin:+.3f}rad  wall={'ON' if wall_active_now else 'off'}  [{status_txt}]",
             ]
+            l_clr_now, _ = _foot_clearance_and_pitch_mm(left_sole_geom)
+            r_clr_now, _ = _foot_clearance_and_pitch_mm(right_sole_geom)
+            img = draw_flight_banner(img, cur_contact_mask, l_clr_now, r_clr_now, cur_air_run_ms)
             frames.append(draw_hud(img, lines, accent))
 
     if renderer is not None:
@@ -1053,6 +1184,7 @@ def run_rt_scenario(
     summary = {
         "scenario": cfg.name,
         "forward_speed_cmd": cfg.forward_speed,
+        "accel_seconds": rt_accel_s,
         "use_gravity_filter": cfg.use_gravity_filter,
         "ankle_guard_enabled": cfg.ankle_guard_enabled,
         "auto_return_stand": cfg.auto_return_stand,
@@ -1118,6 +1250,7 @@ def main() -> None:
         default=REPO / "czy/sm_exp/artifacts/exp_sm_f1_4.1r/rt_deploy_sim",
     )
     parser.add_argument("--forward-speed", type=float, default=0.60)
+    parser.add_argument("--accel-seconds", type=float, default=None, help="覆盖 rl_x1.yaml 中的 rt_walk_conf.accel_seconds [s]")
     parser.add_argument("--bias-deg", type=float, default=-4.0)
     parser.add_argument("--pitch-bias-deg", type=float, default=0.0, help="注入前胸 IMU 静态俯仰零偏 (deg)")
     parser.add_argument("--fps", type=int, default=50)
@@ -1174,6 +1307,7 @@ def main() -> None:
         auto_return_stand=False,
         dcu_roll_bias_deg=args.bias_deg,
         imu_pitch_bias_deg=args.pitch_bias_deg,
+        accel_seconds=args.accel_seconds,
     )
 
     if args.after_only:

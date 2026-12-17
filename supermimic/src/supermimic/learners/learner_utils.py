@@ -83,6 +83,13 @@ def _capture_stream_and_pool(device: torch.device):
   return torch.cuda.Stream(device), torch.cuda.graph_pool_handle()
 
 
+def reset_capture_pool() -> None:
+  """清空共享 CUDA Graph 显存池缓存，供解冻重建多张 Graph 时隔离新旧内存池。"""
+  if torch.cuda.is_available():
+    torch.cuda.synchronize()
+  _capture_stream_and_pool.cache_clear()
+
+
 class CapturedUpdate:
   """Runs ``fn`` eagerly for its first ``warmup`` calls, then records it once as
   a CUDA graph and replays it on the device of ``state()``. ``fn`` must be

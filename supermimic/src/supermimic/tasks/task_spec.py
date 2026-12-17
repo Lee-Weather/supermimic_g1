@@ -104,6 +104,7 @@ def make_velocity_task(
   window_frames: int,
   command_noise: tuple[float, float, float],
   device: str = "cpu",
+  run_mode: bool = False,
 ) -> TaskSpec:
   """Velocity-command task: 3D body-frame ``[vx_b, vy_b, wz_b]``.
 
@@ -165,6 +166,10 @@ def make_velocity_task(
     return torch.stack([v_b[:, 0], v_b[:, 1], w_b[:, 2]], dim=-1)
 
   def extract(motion, motion_times, aux_state):
+    if run_mode or (
+      hasattr(motion, "jog_commands") and motion.jog_commands.shape[-1] == 3
+    ):
+      return motion.jog_commands[motion_times]
     cmd = _body_frame_cmd(motion, motion_times, aux_state[:, 3:7])
     noise = (torch.rand_like(cmd) * 2 - 1) * noise_half.to(cmd.device)
     if hasattr(motion, "f45_still"):
@@ -177,6 +182,10 @@ def make_velocity_task(
     added, but cfg range clamping is preserved so the encoder sees the same
     value distribution as training.
     """
+    if run_mode or (
+      hasattr(motion, "jog_commands") and motion.jog_commands.shape[-1] == 3
+    ):
+      return motion.jog_commands
     device = motion.root_lin_vel_w.device
     times = torch.arange(motion.root_lin_vel_w.shape[0], device=device)
     cmd = _body_frame_cmd(motion, times, motion.root_quat_w)
@@ -184,15 +193,15 @@ def make_velocity_task(
 
   return TaskSpec(
     name="velocity",
-    goal_dim=3,
+    goal_dim=4 if run_mode else 3,
     extract_training_goal=extract,
     goal_specs=(
       ContinuousGoalSpec("Lin Vel X (m/s)", *lin_vel_x_range, step=0.1, default=0.0),
       ContinuousGoalSpec("Lin Vel Y (m/s)", *lin_vel_y_range, step=0.1, default=0.0),
       ContinuousGoalSpec("Ang Vel Z (rad/s)", *ang_vel_z_range, step=0.1, default=0.0),
-    ),
+    ) + ((DiscreteGoalSpec("Run mode", (0., 1.), default=0.),) if run_mode else ()),
     build_inference_goal_obs=lambda raw: raw,
-    raw_goal_dim=3,
+    raw_goal_dim=4 if run_mode else 3,
     precompute_replay_goal=precompute_replay_goal,
   )
 
@@ -235,6 +244,7 @@ class VelocityTaskCfg:
   lin_vel_x_range: tuple[float, float] = _VEL_X_RANGE
   lin_vel_y_range: tuple[float, float] = _VEL_Y_RANGE
   ang_vel_z_range: tuple[float, float] = _VEL_WZ_RANGE
+  run_mode: bool = False
   window_frames: int = 25
   """Centered-mean window over motion-velocity command. 0/1 = raw instantaneous."""
   command_noise: tuple[float, float, float] = _VEL_NOISE
@@ -264,5 +274,6 @@ def resolve_task_specs(
       tasks.velocity.window_frames,
       tasks.velocity.command_noise,
       device,
+      tasks.velocity.run_mode,
     ),
   ]

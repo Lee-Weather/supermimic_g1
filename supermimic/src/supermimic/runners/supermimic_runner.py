@@ -55,6 +55,22 @@ class SuperMimicRunnerCfg:
   f45_group: str = ""
   f45_parent: str = ""
   f45_seed: int = 17
+  f60_parent: str = ""
+  f60_seed: int = 17
+  f61_group: str = ""
+  f61_seed: int = 17
+  f61b_group: str = ""
+  f61b_seed: int = 17
+  f62_group: str = ""
+  f62_seed: int = 17
+  f62b_group: str = ""
+  f62b_seed: int = 17
+  f63_group: str = ""
+  f63_seed: int = 17
+  f63b_group: str = ""
+  f63b_seed: int = 17
+  f64_group: str = ""
+  f64_seed: int = 17
   f46_group: str = ""
   f46_parent: str = ""
   f46_seed: int = 17
@@ -299,9 +315,26 @@ class SuperMimicRunner:
   def _init_common(self) -> None:
     wm = build_world_model(self.cfg, self.env, self.device)
     self._wm = wm
-    if self.cfg.f45_group:
+    if self.cfg.f64_group:
+      print("[6.4] world model from scratch (no parent bundle)", flush=True)
+    elif self.cfg.f63b_group:
+      print("[6.3b] world model from scratch (no parent bundle)", flush=True)
+    elif self.cfg.f63_group:
+      print("[6.3] world model from scratch (no parent bundle)", flush=True)
+    elif self.cfg.f62b_group:
+      print("[6.2b] world model from scratch (no parent bundle)", flush=True)
+    elif self.cfg.f62_group:
+      print("[6.2] world model from scratch (no parent bundle)", flush=True)
+    elif self.cfg.f61b_group:
+      print("[6.1b] world model from scratch (no parent bundle)", flush=True)
+    elif self.cfg.f61_group:
+      print("[6.1] world model from scratch (no parent bundle)", flush=True)
+    elif self.cfg.f45_group:
       from supermimic.f45 import load_world
       load_world(wm, self.cfg.f45_parent)
+    elif self.cfg.f60_parent:
+      from supermimic.f50 import load_world
+      load_world(wm, self.cfg.f60_parent, 40000)
     elif self.cfg.f46_group:
       from supermimic.f46 import load_world
       load_world(wm, self.cfg.f46_parent)
@@ -560,6 +593,31 @@ class SuperMimicRunner:
       from supermimic.f45 import Walk45, load_actor
       load_actor(actor, self.cfg.f45_parent)
       self.f45 = Walk45(self, actor)
+    elif self.cfg.f64_group:
+      from supermimic.f64 import Jog64
+      self.f45 = Jog64(self, actor)
+    elif self.cfg.f63b_group:
+      from supermimic.f63b import Jog63b
+      self.f45 = Jog63b(self, actor)
+    elif self.cfg.f63_group:
+      from supermimic.f63 import Jog63
+      self.f45 = Jog63(self, actor)
+    elif self.cfg.f62b_group:
+      from supermimic.f62b import Jog62b
+      self.f45 = Jog62b(self, actor)
+    elif self.cfg.f62_group:
+      from supermimic.f62 import Jog62
+      self.f45 = Jog62(self, actor)
+    elif self.cfg.f61b_group:
+      from supermimic.f61b import Jog61b
+      self.f45 = Jog61b(self, actor)
+    elif self.cfg.f61_group:
+      from supermimic.f61 import Jog61
+      self.f45 = Jog61(self, actor)
+    elif self.cfg.f60_parent:
+      from supermimic.f60 import Jog60, load_actor
+      load_actor(actor, self.cfg.f60_parent)
+      self.f45 = Jog60(self, actor)
     elif self.cfg.f46_group:
       from supermimic.f46 import Walk46, load_actor
       load_actor(actor, self.cfg.f46_parent)
@@ -694,6 +752,13 @@ class SuperMimicRunner:
       )
 
       actions = self.policy_learner.actor(actor_td)
+      # 6.1 scratch: warmup 期间在动作上叠加随机探索，actor 权重仍保持冻结
+      if (
+        self.policy_learner.warming
+        and self.f45 is not None
+        and hasattr(self.f45, "explore")
+      ):
+        actions = self.f45.explore(actions)
       # 因果延迟：送入物理引擎与 ReplayBuffer['action'] 的是实际生效动作 exec_actions
       if self._sim_action_delay_prob > 0.0:
         prev_policy_action = self._sim_last_policy_action.clone()
@@ -792,8 +857,16 @@ class SuperMimicRunner:
         self.f45.curriculum(step)
         warmup_steps = getattr(self.f45, "warmup_steps", 40 if self.f45.smoke else 1000)
         if step == warmup_steps:
+          import gc
           from supermimic.f45 import check_frozen
+          from supermimic.learners.learner_utils import reset_capture_pool
           check_frozen(self.policy_learner.actor, log_dir)
+          # 同步释放 WM 与 Policy 旧图并切换至全新共享 CUDA Graph 显存池，避免跨图显存复用冲突
+          self.world_model_learner._captured_update = None
+          self.policy_learner._captured_update = None
+          gc.collect()
+          reset_capture_pool()
+          self.world_model_learner.reset_capture()
           self.policy_learner.set_warming(False)
         if hasattr(self.f45, "maybe_update_lr") and not self.policy_learner.warming:
           self.f45.maybe_update_lr(step, self.policy_learner)

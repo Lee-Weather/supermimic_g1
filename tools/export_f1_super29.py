@@ -31,10 +31,14 @@ INPUT_SIZE = HISTORY_SIZE + 3
 
 
 def build_model(weights):
+    goal_dim = weights["goal_normalizers.velocity._mean"].size
+    if goal_dim not in (3, 4):
+        raise ValueError("Expected velocity or velocity plus run_mode")
+    input_size = HISTORY_SIZE + goal_dim
     graph = helper.make_graph(
         [],
         "F1Super29Velocity",
-        [helper.make_tensor_value_info("obs", TensorProto.FLOAT, [1, INPUT_SIZE])],
+        [helper.make_tensor_value_info("obs", TensorProto.FLOAT, [1, input_size])],
         [helper.make_tensor_value_info("actions", TensorProto.FLOAT, [1, JOINTS])],
     )
 
@@ -52,7 +56,7 @@ def build_model(weights):
         [indices.reshape(HISTORY, width) for indices, width in zip(term_arrays, TERMS)], axis=1
     )
     constant("history_order", history_order.astype(np.int64))
-    constant("goal_order", np.arange(HISTORY_SIZE, INPUT_SIZE, dtype=np.int64))
+    constant("goal_order", np.arange(HISTORY_SIZE, input_size, dtype=np.int64))
     node("Gather", ["obs", "history_order"], "history", axis=1)
     node("Gather", ["obs", "goal_order"], "goal", axis=1)
     for name, prefix in (("history", "obs_normalizer"), ("goal", "goal_normalizers.velocity")):
@@ -61,7 +65,7 @@ def build_model(weights):
         node("Sub", [name, f"{name}_mean"], f"{name}_centered")
         node("Div", [f"{name}_centered", f"{name}_std"], f"{name}_normalized")
     node("Flatten", ["history_normalized"], "history_flat", axis=1)
-    latent = build_mlp_nodes(graph, weights, "encoders.velocity", "goal_normalized", 32, 3)
+    latent = build_mlp_nodes(graph, weights, "encoders.velocity", "goal_normalized", 32, goal_dim)
     node("Tanh", [latent], "latent")
     node("Concat", ["latent", "history_flat"], "decoder_input", axis=1)
     actions = build_mlp_nodes(graph, weights, "decoder", "decoder_input", JOINTS, 32 + HISTORY_SIZE)
@@ -101,6 +105,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--actor", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--policy-name", default=None, help="ONNX filename override")
     args = parser.parse_args()
 
     reference = FastVelocityPolicy(args.actor)
@@ -117,6 +122,8 @@ def main():
     for _ in range(24):
         history = rng.normal(reference.obs_mean, reference.obs_std, (HISTORY, FRAME_SIZE)).astype(np.float32)
         goal = rng.uniform([-0.7, -0.5, -2.0], [1.1, 0.5, 2.0]).astype(np.float32)
+        if reference.goal_mean.size == 4:
+            goal = np.array([0, 0, 0, _ % 2], dtype=np.float32)
         terms = np.split(history, np.cumsum(TERMS)[:-1], axis=1)
         obs = np.concatenate([*(term.ravel() for term in terms), goal])[None]
         action = session.run(["actions"], {"obs": obs})[0][0]
@@ -125,7 +132,13 @@ def main():
         worst = max(worst, float(np.max(np.abs(action - expected))))
 
     args.out.mkdir(parents=True, exist_ok=True)
-    policy = args.out / "super_29.onnx"
+    if reference.goal_mean.size == 4:
+        params["command_order"] = ["vx", "vy", "wz", "run_mode"]
+        name = args.policy_name or "jog_61.onnx"
+    else:
+        name = args.policy_name or "super_29.onnx"
+    policy = args.out / name
+    params["policy_file"] = policy.name
     onnx.save(model, policy)
     with args.actor.open("rb") as actor:
         params["actor_sha256"] = hashlib.file_digest(actor, "sha256").hexdigest()

@@ -75,6 +75,13 @@ class WorldModelLearner:
       lambda: graph_state([dynamics, representation], self.optimizers),
     )
 
+  def reset_capture(self) -> None:
+    """丢弃旧 CUDA Graph 并在当前共享显存池中重新按序捕获。"""
+    self._captured_update = CapturedUpdate(
+      self._update_from,
+      lambda: graph_state([self.dynamics, self.representation], self.optimizers),
+    )
+
   def update_normalization(self, states: torch.Tensor, actions: torch.Tensor) -> None:
     """Update the dynamics state/action normalizers from fresh collected data.
 

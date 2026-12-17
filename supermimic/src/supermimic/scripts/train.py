@@ -82,7 +82,31 @@ def main() -> None:
     "external" if args.runner.sampling_mode == "return" else args.runner.sampling_mode
   )
 
-  if args.runner.f45_group:
+  if args.runner.f64_group:
+    from supermimic.f64 import configure
+    configure(args)
+  elif args.runner.f63b_group:
+    from supermimic.f63b import configure
+    configure(args)
+  elif args.runner.f63_group:
+    from supermimic.f63 import configure
+    configure(args)
+  elif args.runner.f62b_group:
+    from supermimic.f62b import configure
+    configure(args)
+  elif args.runner.f62_group:
+    from supermimic.f62 import configure
+    configure(args)
+  elif args.runner.f61b_group:
+    from supermimic.f61b import configure
+    configure(args)
+  elif args.runner.f61_group:
+    from supermimic.f61 import configure
+    configure(args)
+  elif args.runner.f60_parent:
+    from supermimic.f60 import configure
+    configure(args)
+  elif args.runner.f45_group:
     from supermimic.f45 import configure
     configure(args)
   elif args.runner.f46_group:
