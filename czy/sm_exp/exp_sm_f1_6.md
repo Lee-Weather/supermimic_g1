@@ -282,6 +282,20 @@ python tools/train_f1_60.py --full
   - **保留 6.2b 零静差跟速与笔直锁直**：`0.40·Δx² + 1.60·Δy² + 2.20·Δyaw² + 1.00·(v_body_x - cmd_vx)²` 及 `OutputSpec62`（`±0.05 rad` 对称双踝课程）。
 - **启动与自动接力**：[`tools/train_f1_63b.py`](../../tools/train_f1_63b.py)、[`tools/test_jog63b.py`](../../tools/test_jog63b.py)、[`tools/wait_63_then_run_63b.py`](../../tools/wait_63_then_run_63b.py)（等待云端 `6.3 (80k)` 完赛 → 先跑 `6.3b` 200 步 GPU 冒烟 → 0 NaN 通过后无缝启动 `6.3b (80k)` 正式训练）。
 
+### 2026-12-17 · 6.3b（80k 前向慢跑，468D）`0.6→0→0.7→0→0.8→0→0.9→0` 起停与全压测大满贯（封版候选）
+
+- **产物**：`models/f1_63b_Jog63b_s17_80k_20261217/actor_0080000.pt` → `czy/sm_exp/artifacts/exp_sm_f1_6/6.3b/deploy_80k/super_29.onnx`（468D，24 组对拍最大误差 `4.77e-6`；云端 80k 耗时 `4,826 s`，0 NaN）。
+- **测试脚本与数据**：[`tools/eval_jog63b_stop_go_sweep.py`](../../tools/eval_jog63b_stop_go_sweep.py) → `czy/sm_exp/artifacts/exp_sm_f1_6/6.3b/deploy_80k/sim/eval_jog63b_80k_stop_go_summary.json`。
+- **标称 3 种子（`101 / 202 / 303`，完整 82 s `0.6→0→0.7→0→0.8→0→0.9→0` 每档 10 s + 零速 10 s，3/3 完美复现 PASS）**：
+  - **全 4 档 100% 换脚腾空连续性 + 零静差跟速**：`0.60 → 0.59 m/s (air 19.6%, minZ 22.7 mm)`、`0.70 → 0.69 m/s (22.1%, 17.8 mm)`、`0.80 → 0.78 m/s (24.5%, 18.7 mm)`、`0.90 → 0.90 m/s (25.5%, 20.4 mm, Δyaw +0.2°)`，步频线性 `2.25 → 2.38 → 2.50 → 2.62 步/s`，双支撑 `0.0%–0.1%`；
+  - **4 次 10 s 零速保持如钉子般稳**：刹停 `1.27 / 1.55 / 1.78 / 1.94 s`，静止 3 s 后最大倾角仅 **`0.2°–0.5°`**、`dbl = 100%`，再起跑响应 `0.02–0.15 s`；
+  - **标称负载大降**：8 髋膝峰值仅 **`74.0 / 78.9 / 80.1 / 84.2 N·m`**（**全档 `0 ms` 超 `100 N·m`**），`busI2` 由 6.2b 的 `0.37–0.47` 暴降 30% 至 **`0.262 / 0.282 / 0.305 / 0.337`**，并联踝单电机 `20.5 N·m`。
+- **硬件压力测试（全 7 项 7/7 满贯，全量 `0 ms` 超 `100 N·m`，彻底根治 6.2b 右膝过载）**：
+  - **`stop_go_combined` 全 82 s 起停四档**：`v0.60` **`90.7 N·m (0 ms, busI2 0.237, vx 0.58)`**、`v0.70` **`88.5 N·m (0 ms, 0.252, vx 0.67)`**、`v0.80` **`89.9 N·m (0 ms, 0.279, vx 0.75)`**、`v0.90` **`93.1 N·m (0 ms, 0.298, vx 0.86)`**，全 4 档腾空 `16.9%–24.9% (100%)`、4 次 10 s 零速静止倾角 `0.7°–1.0°`；
+  - **其余 6 项 `0.80 m/s` 官方压测（全部 `0 ms` 超 `100 N·m`、`100%` 腾空连续性）**：`legs 0.58`（`96.0 N·m, busI2 0.268`）、`waist 0.75`（`78.8 N·m`）、`ankle +0.05`（`79.8 N·m`）、`policy_ank-005`（`80.2 N·m`）、`hard_contact`（**`93.2 N·m, busI2 0.275`**，较 6.2b 降 28 N·m）、`leg056_ank+050`（**`89.8 N·m, busI2 0.281`**，较 6.2b 降 33 N·m）。
+- **结论**：**`6.3b (80k)` 达成前向慢跑封版标准**（全 10 场全速段 `0 ms` 超 100 N·m、100% 真实物理腾空连续性、完美起停与静止站稳），可直接用于真机 0.6–0.9 m/s 慢跑实测及作为双模型路由 ONNX 前向慢跑分支。
+- **回放视频（带视频正上方实时亮绿腾空提示横幅，1× 原速）**：`jog63b_80k_stop_go_0p6_0p9_oblique_hud.mp4`、`jog63b_80k_stop_go_0p6_0p9_side_clean.mp4`。
+
 ## 2026-12-17 · 6.4（路线 B 治本：低腾空 3 帧数据集 `jog_inplace_v0.3` + 护机原地腾空小跑，469D）
 
 - **低腾空数据集** [`datasets/jog_inplace_v0.3/`](../../datasets/jog_inplace_v0.3/manifest.json)（生成脚本 [`tools/build_jog64_v03.py`](../../tools/build_jog64_v03.py)）：
@@ -291,4 +305,22 @@ python tools/train_f1_60.py --full
   - **贴合 3 帧参考的甜点腾空**：`AIR = clamp(10, 13.5 mm)`、`FLIGHT = 80 / 2800`、轻防擦地 `< 5 mm`（`25 / 1200`）、`SWING = 22 / 420`（上限收至 `40 mm` 杜绝 `ankle_fk_oob`）；
   - **杜绝单脚定身 + 稳控漂移**：`DRIFT_VXY` 从 `4.0` 回调至 **`1.5`**，`DRIFT_XY = 2.2`、`DRIFT_YAW = 2.5`；
   - **电气护机红线**：站立/活动期负载起罚统一 `0.65×limit (84.5 N·m)`、权 `1.05`，同步对双侧 **`hip_roll (1.55×)` 与双侧 `knee_pitch (1.40×)`** 加权压峰，`bus_heat = 0.85`，`landing = 0.07 / -0.35 m/s`；延续 `OutputSpec62`（`±0.05 rad`）。
-- **启动与自动接力**：[`tools/train_f1_64.py`](../../tools/train_f1_64.py)、[`tools/test_jog64.py`](../../tools/test_jog64.py)、[`tools/wait_63b_then_run_64.py`](../../tools/wait_63b_then_run_64.py)（自动等待 `6.3b (80k)` 完赛 → 跑 `6.4` 200 步 GPU 冒烟 → PASS 后无缝启动 `6.4 (80k)` 正式训练）。
+- **启动与自动接力**：[`tools/train_f1_64.py`](../../tools/train_f1_64.py)、[`tools/test_jog64.py`](../../tools/test_jog64.py)、[`tools/wait_63b_then_run_64.py`](../../tools/wait_63b_then_run_64.py)（自动等待 `6.3b (80k)` 完赛 → 跑 `6.4` 200 步 GPU 冒烟 → PASS 后无缝启动 `6.4 (80k)` 正式训练；云端已于 `17:05` 冒烟通过并正式开跑 80k，预计 `~18:24` 完赛）。
+
+## 2026-12-17 · 6.4b（腰踝双层软边界 + 实验室木地板/磨损鞋底低摩擦课程 DR，468D）设计与夜间自动接力
+
+- **设计依据**：针对 `6.3b (80k)` 与 12 组真机日志对照审计中暴露的唯一残留短板（策略输出目标裁剪 `ankClip = 44%–71%`、`l_roll Clip = 8%–19%`、`combined v0.90` 脚踝软墙 `24.9%`），并提前覆盖实验室木地板叠加鞋底磨损导致的地面摩擦下降工况，在完整保留 `6.3b` 大满贯核心的基础上定向补强两项能力：
+- **核心配方** [`supermimic/src/supermimic/f64b.py`](../../supermimic/src/supermimic/f64b.py)（468D，`jog_forward_v0.3`）：
+  - **腰部 + 脚踝「目标 + 状态」双层轻度软边界惩罚（安全盒内严格 0 惩罚）**：
+    - 双踝 Pitch 目标盒 `[-0.42, +0.46] rad` / 状态盒 `[-0.38, +0.42] rad`，双踝 Roll 目标盒 `±0.24 rad` / 状态盒 `±0.21 rad`，惩罚 `0.45·(e_tgt + 3·e_tgt²) + 1.5·e_q²`；
+    - 腰部 Roll 目标盒 `±0.21 rad` / 状态盒 `±0.19 rad`，腰部 Pitch 目标盒 `[-0.13, +0.55] rad` / 状态盒 `[-0.12, +0.50] rad`，惩罚 `0.60·(e_tgt + 4·e_tgt²) + 2.0·e_q²`；
+    - 同步新增 `Policy/soft_lim_ankle` 与 `Policy/soft_lim_waist` 两项实时监控指标（13 维 `stats` 对齐）。
+  - **实验室木地板 + 磨损鞋底低摩擦课程 DR（同步接入 `SimContext`）**：
+    - `f64b.configure(args)` 将 `foot_friction` 范围下探至 `(0.18, 1.10)`，`FootFrictionSpec.bind()` 自动对齐归一化区间，回合 `reset(done)` 仅更新结束环境的 4 个足底碰撞体滑动摩擦 `geom_friction[:, foot_geoms, 0]` 并按 `mu/0.60`（下限 `0.25`）同比缩放扭转摩擦：
+      - Stage 0（0–10k）：`[0.40, 1.10]`；
+      - Stage 1（10k–30k）：`60% [0.45, 1.05]` + `40% 木地板 [0.22, 0.45]`；
+      - Stage 2（30k–80k）：`45% [0.45, 1.05]` + `40% 木地板 [0.25, 0.45]` + `15% 磨损极滑 [0.18, 0.25]`；
+    - 支撑脚防滑惩罚 `CONTACT_SLIP_STIFF` 由 `1.5` 提升至 **`2.5`**；其余腾空/防擦地/摆动/落地/双膝双髋压峰/`bus_heat 1.05`/锁直跟速与 `OutputSpec62` 100% 沿用 `6.3b`。
+- **验证与无人值守自动接力**：
+  - 本机与云端真实 venv 均通过 [`tools/test_jog64b.py`](../../tools/test_jog64b.py) 全量契约单测及真实 `TrainConfig.from_task("SuperMimic-GenCoord-F1")` + `f64b.configure` 配置验收；
+  - 启动脚本 [`tools/train_f1_64b.py`](../../tools/train_f1_64b.py)，接力守护进程 [`tools/wait_64_then_run_64b.py`](../../tools/wait_64_then_run_64b.py)（云端 `PID 9540`，自动等待 `6.4` `PID 8204` 完赛释放 GPU → 清理 wandb artifacts 缓存 → 跑 `6.4b` 200 步 GPU 冒烟 → 0 NaN 通过后无缝启动 `6.4b (80k)` 正式训练并再次清理缓存，状态持久化至 `run64b_state.json`，预计夜间 `~20:00` 前后全部完赛）。

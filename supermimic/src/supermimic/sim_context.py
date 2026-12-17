@@ -317,7 +317,7 @@ class SimContext(nn.Module):
     if "f45" in env.cfg.events:
       from supermimic.f45 import OutputSpec
       specs.append(OutputSpec())
-    elif "f62" in env.cfg.events or "f62b" in env.cfg.events or "f63" in env.cfg.events or "f63b" in env.cfg.events or "f64" in env.cfg.events:
+    elif "f62" in env.cfg.events or "f62b" in env.cfg.events or "f63" in env.cfg.events or "f63b" in env.cfg.events or "f64" in env.cfg.events or "f64b" in env.cfg.events:
       from supermimic.f62 import OutputSpec62
       specs.append(OutputSpec62())
     elif "f61" in env.cfg.events or "f61b" in env.cfg.events:

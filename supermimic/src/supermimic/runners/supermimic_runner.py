@@ -71,6 +71,8 @@ class SuperMimicRunnerCfg:
   f63b_seed: int = 17
   f64_group: str = ""
   f64_seed: int = 17
+  f64b_group: str = ""
+  f64b_seed: int = 17
   f46_group: str = ""
   f46_parent: str = ""
   f46_seed: int = 17
@@ -315,7 +317,9 @@ class SuperMimicRunner:
   def _init_common(self) -> None:
     wm = build_world_model(self.cfg, self.env, self.device)
     self._wm = wm
-    if self.cfg.f64_group:
+    if self.cfg.f64b_group:
+      print("[6.4b] world model from scratch (no parent bundle)", flush=True)
+    elif self.cfg.f64_group:
       print("[6.4] world model from scratch (no parent bundle)", flush=True)
     elif self.cfg.f63b_group:
       print("[6.3b] world model from scratch (no parent bundle)", flush=True)
@@ -593,6 +597,9 @@ class SuperMimicRunner:
       from supermimic.f45 import Walk45, load_actor
       load_actor(actor, self.cfg.f45_parent)
       self.f45 = Walk45(self, actor)
+    elif self.cfg.f64b_group:
+      from supermimic.f64b import Jog64b
+      self.f45 = Jog64b(self, actor)
     elif self.cfg.f64_group:
       from supermimic.f64 import Jog64
       self.f45 = Jog64(self, actor)
