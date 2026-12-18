@@ -378,4 +378,19 @@ python tools/train_f1_60.py --full
   - 保持默认摩擦 `(0.3, 1.2)` 与 `CONTACT_SLIP_STIFF = 1.5`，100% 沿用 `6.3b` 步态与负载项；
   - 取消冷启动随机探索噪声（`explore` 透传），直接锁定 Stage 2 成熟课程；`500` 步短 warmup，低学习率 `5e-5 → 3e-5 (12k) → 1.5e-5 (22k)`，30k 预算每 5k 存盘；
   - 贴合真机裁剪墙内侧 `0.02 rad` 的温和软边界：脚踝 Pitch `[-0.43, +0.48]` / Roll `±0.25`（权 `0.22 / 0.8`）、腰部 Roll `±0.22` / Pitch `[-0.14, +0.58]`（权 `0.35 / 1.2`）。
-- **上线状态**：[`tools/train_f1_65b.py`](../../tools/train_f1_65b.py)、[`tools/test_jog65b.py`](../../tools/test_jog65b.py)、[`tools/run_65b_smoke_then_full.py`](../../tools/run_65b_smoke_then_full.py)；云端 `PID 2064` 已于 `10:14` 启动 `200 步 GPU 冒烟 → 30k 正式微调`，预计 `~10:56` 完赛。
+- **上线状态**：[`tools/train_f1_65b.py`](../../tools/train_f1_65b.py)、[`tools/test_jog65b.py`](../../tools/test_jog65b.py)、[`tools/run_65b_smoke_then_full.py`](../../tools/run_65b_smoke_then_full.py)；云端 200 步冒烟 `651.2 s` 0 NaN 通过，30k 正式微调耗时 `1,884.8 s` 于 `10:56:42` 0 NaN 完赛（收官 `Policy/reward = +11.76`、`pred_air_ratio = 16.92%`、`soft_lim_ankle = 0.0115`、`soft_lim_waist = 0.0030`）。
+
+### 2026-12-18 · 6.5b（30k 前向慢跑微调，468D）14/14 全大满贯验收（含极限 `μ=0.20` 首次通关）
+
+- **产物与脚本**：`models/f1_65b_Jog65b_ft63b_s17_30k_20261218/actor_0030000.pt` → `czy/sm_exp/artifacts/exp_sm_f1_6/6.5b/deploy_30k/super_29.onnx`（468D，24 组对拍最大误差 `5.72e-6`）；数据 [`eval_jog65b_30k_wood_and_limits_summary.json`](artifacts/exp_sm_f1_6/6.5b/deploy_30k/sim/eval_jog65b_30k_wood_and_limits_summary.json)。
+- **14/14 全满贯 PASS（前向慢跑系列首个全量 100% 通关版本，全部 14 场 `0 ms` 超 `100 N·m`）**：
+  - **标称 3 种子 82 s 起停（3/3 PASS）**：`vx = 0.56 / 0.65 / 0.74 / 0.85 m/s`，腾空 `19.7% / 23.5% / 26.6% / 28.3% (100% 连续性)`，8 髋膝峰 **`72.4–82.5 N·m`（`0 ms > 100`，较 `6.3b` 更低）**；**`ankClip` 由 `43%–51%` 暴降至 `27.0%–29.8%`（降 35%–47%）**，`lrollClip` 由 `8.0%–11.4%` 降至 **`6.4%–10.2%`**；4 次 10 s 零速 `stop = 1.22–1.89 s`、`post3s_tilt = 2.7°–3.0°`；
+  - **`stop_go_combined` 82 s 起停（PASS）**：4 档峰值全面压低至 **`88.9 / 86.3 / 90.6 / 86.6 N·m`（`0 ms > 100`）**，`busI2 = 0.246–0.315`，**`v0.90` 脚踝软墙由 `6.3b` 的 `24.9%` 暴降 77% 至 `5.8%`**；
+  - **实验室木地板低摩擦专项（全部 PASS，突破极限 `μ = 0.20`）**：
+    - `wood_mu035`（82 s，PASS）：`73.1–81.5 N·m (0 ms)`、`20.6%–29.2% (100%)`、`ankClip 28.4%–31.6%`；
+    - `wood_mu025`（82 s，PASS）：`72.1–95.7 N·m (0 ms)`、`17.0%–26.4%`；
+    - **`stress_wood_mu020`（近冰面极限，首次 PASS！）**：`6.3b` 与 `6.4b` 均摔倒，**`6.5b` 稳跑 PASS（`98.9 N·m / 0 ms > 100`）**；
+    - **`stress_wood030_combined`（PASS）**：`vx = 0.73 m/s`、`25.1% (100%)`、**`90.4 N·m (0 ms)`**、`busI2 0.282`、`ankClip 35.9%`（较 `6.3b` `58.5%` 大降）、软墙 `1.3%`（较 `6.3b` `5.8%` 降 78%）；
+  - **其余 6 项官方硬件压测（6/6 全 PASS，全部 `0 ms > 100 N·m`）**：`legs058`（`91.2 N·m`）、`waist075`（`75.6 N·m`）、`ank+005`（`78.8 N·m`）、`policy_ank-005`（`76.0 N·m`）、`hard_contact`（`92.0 N·m`）、`leg056_ank+050`（`95.5 N·m`）。
+- **结论**：**`6.5b (30k)` 全面超越 `6.3b (80k)`，晋升为前向慢跑新封版冠军**（14/14 全 PASS、全量 `0 ms > 100 N·m`、`ankClip` 降 ~40%、`combined v0.90` 软墙降 77%、连 `μ=0.20` 极限滑地板也稳健通关；仅标称速度偏保守 `0.04 m/s`、零速静倾 `2.7°`）。
+- **回放视频（1× 原速，带顶部亮绿腾空提示横幅）**：`jog65b_30k_stop_go_nom_s101_{oblique_hud,side_clean}.mp4`、`jog65b_30k_stop_go_wood_mu025_{oblique_hud,side_clean}.mp4`。
