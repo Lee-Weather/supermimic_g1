@@ -127,7 +127,9 @@ class Walk46:
     self.ctx = wm.sim_context
     self.spec = self.ctx.specs[-1]
     assert self.spec.name in ("f46", "f61", "f62")
-    if getattr(cfg, "f64b_group", ""):
+    if getattr(cfg, "f65_group", ""):
+      self.group = "I65"
+    elif getattr(cfg, "f64b_group", ""):
       self.group = "I64B"
     elif getattr(cfg, "f64_group", ""):
       self.group = "I64"
@@ -149,7 +151,7 @@ class Walk46:
       self.group = cfg.f46_group
     # 4.6 两组均开启强化版站稳项 S；SL46 及 6.x 系列开启修正量级的新版混合负载项 L
     self.stand = 1.0
-    self.load = float(self.group in ("SL46", "I60", "I61", "I61B", "I62", "I62B", "I63", "I63B", "I64", "I64B"))
+    self.load = float(self.group in ("SL46", "I60", "I61", "I61B", "I62", "I62B", "I63", "I63B", "I64", "I64B", "I65"))
     self.smoke = cfg.max_iterations == 200
 
     names = list(robot.joint_names)
@@ -206,7 +208,7 @@ class Walk46:
     # 逐片段滑窗计算速度标签并生成 4 类语义分层掩码
     motion = runner.motion
     self.motion_cmd = runner.motion_cmd
-    if self.group in ("I60", "I61", "I61B", "I62", "I62B", "I63", "I63B", "I64", "I64B"):
+    if self.group in ("I60", "I61", "I61B", "I62", "I62B", "I63", "I63B", "I64", "I64B", "I65"):
       self.init_jog(runner)
       return
     vel = next(t for t in actor.task_specs if t.name == "velocity")

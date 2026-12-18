@@ -89,7 +89,7 @@ def configure(args) -> None:
   cfg = args.runner
   if cfg.f62_group not in GROUPS:
     raise ValueError(f"F1 6.2 requires group {GROUPS}, got {cfg.f62_group!r}")
-  earlier = [getattr(cfg, f"f{i}_group", "") for i in (45, 46, 50, 51, 52, 61, 63, 64)]
+  earlier = [getattr(cfg, f"f{i}_group", "") for i in (45, 46, 50, 51, 52, 61, 63, 64, 65)]
   earlier += [getattr(cfg, "f61b_group", ""), getattr(cfg, "f62b_group", ""), getattr(cfg, "f63b_group", ""), getattr(cfg, "f64b_group", "")]
   earlier += [getattr(cfg, f"f{i}_parent", "") for i in (45, 46, 50, 51, 52, 60)]
   if any(earlier) or getattr(cfg, "wandb_run_path", None):
