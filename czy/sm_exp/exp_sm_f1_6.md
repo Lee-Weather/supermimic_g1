@@ -335,7 +335,21 @@ python tools/train_f1_60.py --full
     - 支撑脚防滑惩罚 `CONTACT_SLIP_STIFF` 由 `1.5` 提升至 **`2.5`**；其余腾空/防擦地/摆动/落地/双膝双髋压峰/`bus_heat 1.05`/锁直跟速与 `OutputSpec62` 100% 沿用 `6.3b`。
 - **验证与无人值守自动接力**：
   - 本机与云端真实 venv 均通过 [`tools/test_jog64b.py`](../../tools/test_jog64b.py) 全量契约单测及真实 `TrainConfig.from_task("SuperMimic-GenCoord-F1")` + `f64b.configure` 配置验收；
-  - 启动脚本 [`tools/train_f1_64b.py`](../../tools/train_f1_64b.py)，接力守护进程 [`tools/wait_64_then_run_64b.py`](../../tools/wait_64_then_run_64b.py)（云端 200 步冒烟 `710.1 s` 0 NaN 通过，80k 正式训练耗时 `4,858.2 s` 于 `19:58:38` 0 NaN 完赛；收官 `soft_lim_ankle = 0.0050`、`soft_lim_waist = 0.00034`、`tau = 129.6 N·m`，待拉回本地做 1 kHz 与低摩擦木地板验收）。
+  - 启动脚本 [`tools/train_f1_64b.py`](../../tools/train_f1_64b.py)，接力守护进程 [`tools/wait_64_then_run_64b.py`](../../tools/wait_64_then_run_64b.py)（云端 200 步冒烟 `710.1 s` 0 NaN 通过，80k 正式训练耗时 `4,858.2 s` 于 `19:58:38` 0 NaN 完赛）。
+
+### 2026-12-18 · 6.4b（80k）14 场起停/低摩擦木地板/限位裁剪验收 & 6.3b 木地板正面 PK
+
+- **产物与脚本**：`models/f1_64b_Jog64b_s17_80k_20261217/actor_0080000.pt` → `czy/sm_exp/artifacts/exp_sm_f1_6/6.4b/deploy_80k/super_29.onnx`（468D，24 组对拍最大误差 `3.34e-6`）；验收脚本 [`tools/eval_jog64b_wood_and_limits.py`](../../tools/eval_jog64b_wood_and_limits.py)，汇总 [`eval_jog64b_80k_wood_and_limits_summary.json`](artifacts/exp_sm_f1_6/6.4b/deploy_80k/sim/eval_jog64b_80k_wood_and_limits_summary.json)。
+- **6.4b (80k) 实测退化（0/14 PASS，退化原因定位明确）**：
+  - **限位裁剪目标确实压死**：标称 `v0.60` `ankClip` 从 `6.3b` 的 `44.0%` 暴降至 **`0.8%`**，`lroll_clip` 全程 **`0.0%`**，脚踝软墙 **`0.0%`**；
+  - **但冷启动前向推进与腾空被连带扼杀**：训练早在 Stage 0（10k 步，尚未引入低摩擦）`pred_air_ratio` 即锁死在 `0.27%`；1 kHz 实测标称 3 种子在 `v0.60` 仅跑出 **`0.32 m/s`（腾空 `0.34%–0.95%`）**，切至 `v0.70` 立即前扑触发 `PASSIVE_DAMPING(tilt>34.4deg)`；`combined` 与全部 0.80 m/s 压测同样倾覆。
+  - **根因**：在从 0 冷启动（Stage 0）同时施加过紧的脚踝目标软边界 `[-0.42, +0.46]`（`0.45·(e + 3e²)`）与加严防滑 `CONTACT_SLIP_STIFF = 2.5`，提前剪断了前向慢跑建立速度与蹬地腾空的脚踝推进杠杆。
+- **意外收获：`6.3b (80k)` 在实验室木地板低摩擦正面 PK 中达成 4/5 压倒性大满贯**：
+  - **`63b_wood_mu035`（`μ=0.35` 全 82 s 4 档起停，PASS）**：`vx = 0.57 / 0.69 / 0.79 / 0.91 m/s`，腾空 `19.6%–26.7% (100%)`，8 髋膝峰 **`75.3–86.9 N·m`（`0 ms > 100`）**，4 次零速 `0.3°–0.4°`；
+  - **`63b_wood_mu025`（`μ=0.25` 抛光木地板 + 磨损鞋底，全 82 s 4 档起停，PASS）**：`vx = 0.61 / 0.65 / 0.79 / 0.92 m/s`，腾空 **`20.4%–26.8% (100%)`**，8 髋膝峰 **`80.1–84.2 N·m`（`0 ms > 100`）**，脚踝软墙仅 `0.4%–0.9%`，4 次零速 **`0.2°–0.4°`**；
+  - **`63b_wood030_combined`（`μ=0.30` + `combined` 全叠加，PASS）**：`vx = 0.76 m/s`，腾空 `22.3% (100%)`，8 髋膝峰 **`92.3 N·m`（`0 ms > 100`）**，`busI2 0.292`；仅在近冰面极限 `μ=0.20` 下滑倒（`ankle_fk_oob`）。
+- **工程结论**：**维持 `6.3b (80k)` 为当前前向慢跑唯一封版主选（已通过低至 `μ=0.25` 木地板及 `μ=0.30 + combined` 实战考验）**；后续若需在不损跟速与腾空的前提下压低 `6.3b` 的 `ankClip (44%–58%)` 与 `lroll_clip (8%–14%)`，应采用**基于 `6.3b` 的轻量微调**而非从 0 冷启动强锁脚踝。
+- **视频归档**：`jog64b_80k_stop_go_nom_s101_{oblique_hud,side_clean}.mp4`、`jog64b_80k_stop_go_wood_mu025_{oblique_hud,side_clean}.mp4`。
 
 ## 2026-12-18 · 6.5（腾空硬指标原地小跑：4 帧腾空驱动 + 零单脚定身 + 护机压峰 + 宽盒轻踝护栏，469D）
 
@@ -344,4 +358,24 @@ python tools/train_f1_60.py --full
   - **强腾空硬指标驱动**：`AIR_TARGET = clamp(15, 20 mm)`、`FLIGHT = 135 / 4800`、参考 `air` 帧单脚 `< 8 mm` 防擦地硬罚（`55·e + 2600·e²`）、`SWING = 26 / 520`（上限 **`43 mm`** 兼顾提腿势能与远离 `ankle_fk_oob`）；保持默认摩擦 `(0.3, 1.2)` 与默认防滑 `1.5`，不扼杀原地蹬地；
   - **根治单脚定身与慢偏航**：`DRIFT_VXY = 1.2`（远低于 `6.3` 的 `4.0`，保留换脚微水平动能）、`DRIFT_XY = 2.4`、**`DRIFT_YAW = 3.5`**（治好 `6.4` 的 `-68°` 慢旋）；
   - **电气护机 + 宽盒极轻防 OOB 软护栏**：活动期 `L_active = 0.68×limit (88.4 N·m)` / 权 `1.0`、双侧 `hip_roll 1.40×` + `knee_pitch 1.35×`、温和 `bus_heat = 0.45`（释放起跳推力）、`landing = 0.06 / -0.38 m/s`；宽盒轻护栏（脚踝 Pitch `[-0.44, +0.48]` / Roll `±0.26` 权 `0.25`，腰部 Roll `±0.22` / Pitch `[-0.14, +0.58]` 权 `0.35`）确保正常蹬地区严格 0 惩罚、仅防甩进 `ankle_fk_oob`。
-- **上线状态**：[`tools/train_f1_65.py`](../../tools/train_f1_65.py)、[`tools/test_jog65.py`](../../tools/test_jog65.py)、[`tools/run_65_smoke_then_full.py`](../../tools/run_65_smoke_then_full.py)；本机与云端真实 venv 全量单测及真实 `mjlab` 配置验配均通过，已于 `08:38` 启动云端 `PID 278`（`200 步 GPU 冒烟 → 0 NaN 自动接力 80k`，预计 `~10:10` 完赛）。
+- **上线状态**：[`tools/train_f1_65.py`](../../tools/train_f1_65.py)、[`tools/test_jog65.py`](../../tools/test_jog65.py)、[`tools/run_65_smoke_then_full.py`](../../tools/run_65_smoke_then_full.py)；云端 200 步冒烟 `669.7 s` 0 NaN 通过，`80k` 正式训练耗时 `4,874.1 s` 于 `10:10:28` 0 NaN 完赛（收官 `pred_air_ratio = 17.78%`、`load_raw = 0.0173`、`soft_lim_ankle = 0.0063`、`gait_drift = 0.123`）。
+
+### 2026-12-18 · 6.5（80k 原地高腾空小跑，469D）12 场 1 kHz 大满贯验收与双视角回放
+
+- **产物与脚本**：`models/f1_65_Jog65_s17_80k_20261218/actor_0080000.pt` → `czy/sm_exp/artifacts/exp_sm_f1_6/6.5/deploy_80k/jog_61.onnx`（469D，24 组对拍最大误差 `6.20e-6`）；数据 [`eval_jog65_80k_summary.json`](artifacts/exp_sm_f1_6/6.5/deploy_80k/sim/eval_jog65_80k_summary.json)。
+- **12/12 全大满贯 PASS（原地系列首次兼得“12/12 零 OOB + 全场 100% 物理高腾空 + 零单脚定身 + 标称全 `0 ms > 100 N·m`”）**：
+  - **标称 5 种子（`nom_s101–505`，30 s 持续跑 + 6 s 停跑，5/5 高度复现 PASS）**：**`valid_air_pct = 28.64%–29.01%`**（末 10 s `29.69%–30.50%`，**`100%` 换脚连续性**，双脚同时离地峰 **`28.7–30.2 mm`**，`>10 mm` 占 `18.6%–18.8%`，`cad = 2.60 / 2.70`，`dbl = 1.94%`）；8 髋膝需求峰 **`91.0–91.6 N·m`（`0 ms > 100`）**、脚踝单电机 `12.3–12.7 N·m`、**`ankClip` 压低至 `18.3%–19.1%`**（宽盒轻踝护栏显效）、30 s 累计偏航仅 **`-1.2° ~ -1.9°`**、停跑 **`0.89 s`** 且 3 s 后最大倾角仅 **`0.6°–0.7°`**；
+  - **官方 7 项硬件压力矩阵（7/7 全 PASS，全部 `100%` 腾空连续性 `21.3%–28.1%`、0 `ankle_fk_oob`）**：
+    - `stress_waist075`（`90.6 N·m / 0 ms`）、`stress_ank+005`（`91.0 N·m / 0 ms`）、`policy_ank-005`（`93.7 N·m / 0 ms`）均全量零超百；
+    - 极限弱腿组合 `stress_legs058`（`108.0 N·m / >100 317 ms`）、`stress_combined`（`111.2 N·m / >100 526 ms / busI2 0.307`）、`stress_hard_contact`（`109.5 N·m / >100 241 ms`）、`stress_leg056_ank+050`（`109.5 N·m / >100 680 ms / worst_ankle_arg 0.993`）全部稳跑完赛不断触不跌倒；
+  - **残留可优化点**：30 s 累计慢漂约 `1.85 m`（`~0.06 m/s`，`dx +1.5 m / dy -1.1 m`），标称 `busI2 = 0.358`，极限弱腿左膝峰值略超 `100 N·m`（源于 29% 偏高腾空带来的强蹬地）。
+- **回放视频（1× 原速，带顶部亮绿腾空提示横幅）**：`jog65_80k_nom_s101_oblique_hud.mp4`、`jog65_80k_nom_s101_side_clean.mp4`。
+
+## 2026-12-18 · 6.5b（基于 6.3b 80k 无损热启的 30k 温和腰踝软边界微调，468D）
+
+- **设计依据**：吸取 `6.4b` 冷启动退化教训，基于 14/15 大满贯 `6.3b (80k)`（已实证原生态打穿 `μ=0.25` 木地板）做 104D 同构 World Model + Actor 严格零误差热启微调，在 100% 保住跟速、腾空、电气安全与木地板稳健性的前提下将 `ankClip (41%–58%)` 与 `lrollClip (6%–14%)` 压低。
+- **核心配方** [`supermimic/src/supermimic/f65b.py`](../../supermimic/src/supermimic/f65b.py)：
+  - 保持默认摩擦 `(0.3, 1.2)` 与 `CONTACT_SLIP_STIFF = 1.5`，100% 沿用 `6.3b` 步态与负载项；
+  - 取消冷启动随机探索噪声（`explore` 透传），直接锁定 Stage 2 成熟课程；`500` 步短 warmup，低学习率 `5e-5 → 3e-5 (12k) → 1.5e-5 (22k)`，30k 预算每 5k 存盘；
+  - 贴合真机裁剪墙内侧 `0.02 rad` 的温和软边界：脚踝 Pitch `[-0.43, +0.48]` / Roll `±0.25`（权 `0.22 / 0.8`）、腰部 Roll `±0.22` / Pitch `[-0.14, +0.58]`（权 `0.35 / 1.2`）。
+- **上线状态**：[`tools/train_f1_65b.py`](../../tools/train_f1_65b.py)、[`tools/test_jog65b.py`](../../tools/test_jog65b.py)、[`tools/run_65b_smoke_then_full.py`](../../tools/run_65b_smoke_then_full.py)；云端 `PID 2064` 已于 `10:14` 启动 `200 步 GPU 冒烟 → 30k 正式微调`，预计 `~10:56` 完赛。

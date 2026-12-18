@@ -106,7 +106,7 @@ def configure(args) -> None:
   if cfg.f63b_group not in GROUPS:
     raise ValueError(f"F1 6.3b requires group {GROUPS}, got {cfg.f63b_group!r}")
   earlier = [getattr(cfg, f"f{i}_group", "") for i in (45, 46, 50, 51, 52, 61, 62, 63, 64, 65)]
-  earlier += [getattr(cfg, "f61b_group", ""), getattr(cfg, "f62b_group", ""), getattr(cfg, "f64b_group", "")]
+  earlier += [getattr(cfg, "f61b_group", ""), getattr(cfg, "f62b_group", ""), getattr(cfg, "f64b_group", ""), getattr(cfg, "f65b_group", "")]
   earlier += [getattr(cfg, f"f{i}_parent", "") for i in (45, 46, 50, 51, 52, 60)]
   if any(earlier) or getattr(cfg, "wandb_run_path", None):
     raise ValueError("6.3b is trained from scratch and cannot combine with earlier runs")
